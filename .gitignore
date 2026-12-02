@@ -1,0 +1,6 @@
+.DS_Store
+__pycache__/
+# local-only helpers and notes, never published
+README.md
+server.py
+make_icons.py

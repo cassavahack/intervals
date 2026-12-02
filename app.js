@@ -1,0 +1,1046 @@
+'use strict';
+
+/* ───────────────────────── Config ───────────────────────── */
+
+const TYPES = {
+  go:    { word: 'GO',    say: 'Go',    color: '#30D158', ink: '#03210E' },
+  light: { word: 'LIGHT', say: 'Light', color: '#FF9F0A', ink: '#2B1700' },
+  rest:  { word: 'REST',  say: 'Rest',  color: '#FF453A', ink: '#FFFFFF' },
+};
+const PREP = { word: 'READY', say: 'Get ready', color: '#1C1C1E', ink: '#FFFFFF' };
+const BUILD = 4;
+const TYPE_ORDER = ['go', 'light', 'rest'];
+const DEFAULT_DUR = { go: 20, light: 20, rest: 60 };
+const RING_C = 2 * Math.PI * 92;
+
+const ICON = {
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.5"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path class="fill" d="M8 5.5v13l11-6.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 5.5h3v13H7zM14 5.5h3v13h-3z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24"><path class="fill" d="M19 6.5v11L10 12z"/><path d="M6 6.5v11" style="stroke-width:2.6"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path class="fill" d="M5 6.5v11l9-5.5z"/><path d="M18 6.5v11" style="stroke-width:2.6"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle class="fill" cx="5.5" cy="12" r="1"/><circle class="fill" cx="12" cy="12" r="1"/><circle class="fill" cx="18.5" cy="12" r="1"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg>',
+};
+
+/* ───────────────────────── Utils ───────────────────────── */
+
+const $ = (s, el = document) => el.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function fmt(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+function fmtShort(sec) {
+  if (sec < 60) return `${sec}s`;
+  return sec % 60 ? fmt(sec) : `${sec / 60} min`;
+}
+
+/* ───────────────────────── Data ───────────────────────── */
+
+const block = (type, dur, label = '') => ({ id: uid(), kind: 'block', type, dur, label });
+const group = (reps, items) => ({ id: uid(), kind: 'group', reps, items });
+
+function seed() {
+  return [
+    { id: uid(), name: 'Intervals 15 / 15', skipLastRest: true,
+      items: [group(4, [block('go', 15), block('light', 15), block('rest', 120)])] },
+    { id: uid(), name: 'Tabata', skipLastRest: true,
+      items: [group(8, [block('go', 20, 'All out'), block('rest', 10)])] },
+    { id: uid(), name: 'Sets & Rounds', skipLastRest: true,
+      items: [block('light', 60, 'Warm up'),
+        group(3, [group(4, [block('go', 30), block('light', 30)]), block('rest', 90)]),
+        block('light', 60, 'Cool down')] },
+  ];
+}
+
+const store = {
+  load(k, fallback) {
+    try { const v = JSON.parse(localStorage.getItem('intervals.' + k)); return v ?? fallback(); }
+    catch { return fallback(); }
+  },
+  save(k, v) { try { localStorage.setItem('intervals.' + k, JSON.stringify(v)); } catch {} },
+};
+
+let workouts = store.load('workouts', seed);
+const settings = Object.assign({ prep: 5, sound: true, voice: true }, store.load('settings', () => ({})));
+const saveWorkouts = () => store.save('workouts', workouts);
+const saveSettings = () => store.save('settings', settings);
+
+function flatten(items, path = []) {
+  const out = [];
+  for (const n of items) {
+    if (n.kind === 'group') {
+      for (let r = 1; r <= n.reps; r++) out.push(...flatten(n.items, [...path, { i: r, n: n.reps }]));
+    } else if (n.dur > 0) {
+      out.push({ type: n.type, dur: n.dur, label: n.label, path });
+    }
+  }
+  return out;
+}
+function stepsFor(w) {
+  const s = flatten(w.items);
+  if (w.skipLastRest) while (s.length && s[s.length - 1].type === 'rest') s.pop();
+  return s;
+}
+const total = steps => steps.reduce((a, s) => a + s.dur, 0);
+
+function findNode(items, id, parent = null) {
+  for (let i = 0; i < items.length; i++) {
+    const n = items[i];
+    if (n.id === id) return { node: n, arr: items, index: i, parent };
+    if (n.kind === 'group') { const r = findNode(n.items, id, n); if (r) return r; }
+  }
+  return null;
+}
+const cloneNode = n => n.kind === 'group'
+  ? { ...n, id: uid(), items: n.items.map(cloneNode) }
+  : { ...n, id: uid() };
+
+function timelineHTML(steps, cls = '') {
+  if (!steps.length) return `<div class="timeline empty ${cls}"></div>`;
+  return `<div class="timeline ${cls}">${steps.map(s =>
+    `<i style="flex:${s.dur};background:${TYPES[s.type].color}"></i>`).join('')}</div>`;
+}
+
+/* ───────────────────────── Screen wake lock ───────────────────────── */
+
+let wakeLock = null, wakeState = 'off', wakePending = false;
+async function requestWake() {
+  if (document.visibilityState !== 'visible' || wakeLock || wakePending) return;
+  if (!('wakeLock' in navigator)) {
+    wakeState = window.isSecureContext ? 'unsupported' : 'insecure';
+    return updateWakeUI();
+  }
+  wakePending = true;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeState = 'on';
+    wakeLock.addEventListener('release', () => { wakeLock = null; wakeState = 'off'; updateWakeUI(); });
+  } catch { wakeState = 'blocked'; }
+  wakePending = false;
+  updateWakeUI();
+}
+function wakeStatusText() {
+  return {
+    on: '<span class="dot on"></span>Screen stays on',
+    off: '<span class="dot"></span>Tap anywhere to keep screen on',
+    blocked: '<span class="dot"></span>Tap anywhere to keep screen on',
+    insecure: '<span class="dot warn"></span>Open over HTTPS to keep screen on',
+    unsupported: '<span class="dot warn"></span>Keep-screen-on not supported here',
+  }[wakeState];
+}
+function updateWakeUI() {
+  document.querySelectorAll('.wake-status').forEach(el => { el.innerHTML = wakeStatusText(); });
+}
+document.addEventListener('visibilitychange', requestWake);
+document.addEventListener('pointerdown', requestWake, { passive: true });
+
+/* ───────────────────────── Audio & voice ───────────────────────── */
+
+let actx = null;
+function unlockAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) actx = new AC(); }
+  if (actx && actx.state !== 'running') actx.resume();
+  if ('speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u);
+  }
+}
+function tone(freq, dur = 0.15, delay = 0, vol = 0.4, type = 'sine') {
+  if (!settings.sound || !actx) return;
+  const t0 = actx.currentTime + delay;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g).connect(actx.destination);
+  o.start(t0); o.stop(t0 + dur + 0.05);
+}
+const CUE = {
+  go: () => { tone(1046, 0.16); tone(1568, 0.4, 0.12); },
+  light: () => { tone(784, 0.16); tone(988, 0.35, 0.12); },
+  rest: () => { tone(784, 0.2); tone(523, 0.5, 0.16); },
+  prep: () => {},
+  count: () => tone(880, 0.12, 0, 0.35, 'triangle'),
+  done: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.35, i * 0.14)),
+};
+function say(text) {
+  if (!settings.voice || !('speechSynthesis' in window) || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.rate = 1.05;
+  speechSynthesis.speak(u);
+}
+
+/* ───────────────────────── App shell ───────────────────────── */
+
+const app = $('#app');
+const ui = { view: 'list', editId: null, targetId: null, flashId: null };
+const curW = () => workouts.find(w => w.id === ui.editId);
+
+function render() {
+  if (ui.view === 'edit') renderEdit(); else renderList();
+}
+function commit() { saveWorkouts(); render(); }
+
+function renderList() {
+  app.className = 'view-list';
+  app.innerHTML = `
+    <header class="bar">
+      <div class="bar-actions">
+        <button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.sliders}</button>
+        <button class="icon-btn" data-act="new" aria-label="New workout">${ICON.plus}</button>
+      </div>
+    </header>
+    <h1 class="large-title">Intervals</h1>
+    <section class="cards">
+      ${workouts.length ? workouts.map(w => {
+        const st = stepsFor(w);
+        return `
+        <article class="card" data-id="${w.id}">
+          <button class="card-main" data-act="edit">
+            <span class="card-title">${esc(w.name || 'Untitled')}</span>
+            <span class="card-meta">${fmt(total(st))} · ${st.length} interval${st.length === 1 ? '' : 's'}</span>
+          </button>
+          <button class="play" data-act="play" aria-label="Start ${esc(w.name)}" ${st.length ? '' : 'disabled'}>${ICON.play}</button>
+          <button class="card-tl" data-act="edit" aria-label="Edit">${timelineHTML(st)}</button>
+        </article>`;
+      }).join('') : `<div class="empty-state">No workouts yet.<br>Tap <b>+</b> to build one.</div>`}
+    </section>
+    ${workouts.length ? '<p class="hint">Hold a workout for more options. Hold and drag to reorder.</p>' : ''}
+    <footer class="foot wake-status">${wakeStatusText()}</footer>`;
+  flash();
+}
+
+function renderEdit() {
+  const w = curW();
+  if (!w) { ui.view = 'list'; return render(); }
+  const tgt = ui.targetId ? findNode(w.items, ui.targetId)?.node : null;
+  if (!tgt || tgt.kind !== 'group') ui.targetId = null;
+  const st = stepsFor(w);
+  app.className = 'view-edit';
+  app.innerHTML = `
+    <header class="bar">
+      <button class="nav-back" data-act="back">${ICON.chev}Workouts</button>
+      <div class="bar-actions">
+        <button class="icon-btn" data-act="workout-menu" aria-label="Workout options">${ICON.more}</button>
+        <button class="pill-btn" data-act="play-cur" ${st.length ? '' : 'disabled'}>${ICON.play}Start</button>
+      </div>
+    </header>
+    <input class="name-input" id="name" value="${esc(w.name)}" placeholder="Workout name" maxlength="40" enterkeyhint="done" autocomplete="off">
+    <div class="summary">
+      <div class="summary-row"><span class="big">${fmt(total(st))}</span><span>${st.length} interval${st.length === 1 ? '' : 's'}</span></div>
+      ${timelineHTML(st, 'lg')}
+      <div class="legend">${TYPE_ORDER.map(t => {
+        const s = st.filter(x => x.type === t).reduce((a, x) => a + x.dur, 0);
+        return s ? `<span><i style="background:${TYPES[t].color}"></i>${TYPES[t].say} ${fmt(s)}</span>` : '';
+      }).join('')}</div>
+    </div>
+    <section class="tree">${itemsHTML(w.items) || '<div class="group-empty">Add your first block below</div>'}</section>
+    ${w.items.length ? '<p class="hint">Hold and drag to move. Swipe left to delete, right to duplicate.<br>Tap a color bar to change Go, Light or Rest.</p>' : ''}
+    <footer class="foot wake-status">${wakeStatusText()}</footer>
+    <div class="addbar">
+      ${ui.targetId ? `<button class="addbar-target" data-act="clear-target">Adding to Repeat ${tgt.reps}×${ICON.x}</button>` : ''}
+      <div class="add-row">
+        ${TYPE_ORDER.map(t => `<button data-act="add" data-type="${t}" style="--c:${TYPES[t].color}"><span class="plus">+</span>${TYPES[t].say}</button>`).join('')}
+        <button data-act="add-group"><span class="plus">+</span>Repeat</button>
+      </div>
+    </div>`;
+  flash();
+}
+
+function flash() {
+  if (!ui.flashId) return;
+  const el = app.querySelector(`[data-id="${ui.flashId}"]`);
+  ui.flashId = null;
+  if (!el) return;
+  el.classList.add('flash');
+  el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+const itemsHTML = items => items.map(n => n.kind === 'group' ? groupHTML(n) : blockHTML(n)).join('');
+
+function blockHTML(n) {
+  const t = TYPES[n.type];
+  return `
+    <div class="row" data-id="${n.id}" style="--c:${t.color}">
+      <button class="swatch-btn" data-act="cycle-type" aria-label="Change type, now ${t.say}"><i class="swatch"></i></button>
+      <button class="row-main" data-act="edit-block">
+        <span class="row-text">
+          <span class="row-word">${t.say}</span>
+          ${n.label ? `<span class="row-label">${esc(n.label)}</span>` : ''}
+        </span>
+      </button>
+      <button class="row-dur" data-act="edit-block">${fmt(n.dur)}</button>
+      <div class="stepper">
+        <button data-hold="-1" aria-label="1 second less">${ICON.minus}</button>
+        <button data-hold="1" aria-label="1 second more">${ICON.plus}</button>
+      </div>
+      <button class="more" data-act="node-menu" aria-label="More">${ICON.more}</button>
+    </div>`;
+}
+function groupHTML(g) {
+  const one = total(flatten(g.items));
+  return `
+    <div class="group ${g.id === ui.targetId ? 'target' : ''}" data-id="${g.id}">
+      <div class="group-head">
+        <span class="row-text">
+          <span class="row-word">Repeat</span>
+          <span class="row-label">${fmt(one * g.reps)} total</span>
+        </span>
+        <span class="reps">${g.reps}×</span>
+        <div class="stepper">
+          <button data-act="reps-dec" aria-label="Fewer rounds">${ICON.minus}</button>
+          <button data-act="reps-inc" aria-label="More rounds">${ICON.plus}</button>
+        </div>
+        <button class="more" data-act="node-menu" aria-label="More">${ICON.more}</button>
+      </div>
+      <div class="group-body">
+        ${itemsHTML(g.items) || '<div class="group-empty">No blocks yet. Add them below.</div>'}
+      </div>
+    </div>`;
+}
+
+/* ───────────────────────── Undo toast ───────────────────────── */
+
+let toastTimer = 0;
+function showToast(text, undo) {
+  $('#toast')?.remove();
+  const el = document.createElement('div');
+  el.id = 'toast';
+  el.className = ui.view === 'edit' ? 'above-bar' : '';
+  el.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  document.body.appendChild(el);
+  el.getBoundingClientRect();
+  el.classList.add('show');
+  el.querySelector('button')?.addEventListener('click', () => { hideToast(); undo(); });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 5000);
+}
+function hideToast() {
+  const el = $('#toast');
+  if (!el) return;
+  el.classList.remove('show');
+  setTimeout(() => el.remove(), 250);
+}
+// Call before changing anything; call the result afterwards to offer Undo.
+function undoable(text) {
+  const snap = JSON.stringify(workouts);
+  return () => showToast(text, () => { workouts = JSON.parse(snap); saveWorkouts(); render(); });
+}
+
+/* ───────────────────────── Actions ───────────────────────── */
+
+function targetArr() {
+  const w = curW();
+  const t = ui.targetId ? findNode(w.items, ui.targetId)?.node : null;
+  return t ? t.items : w.items;
+}
+function deleteNode(id) {
+  const f = findNode(curW().items, id);
+  if (!f) return;
+  const done = undoable(`${f.node.kind === 'group' ? 'Repeat' : TYPES[f.node.type].say} deleted`);
+  f.arr.splice(f.index, 1);
+  commit(); done();
+}
+function duplicateNode(id) {
+  const f = findNode(curW().items, id);
+  if (!f) return;
+  const c = cloneNode(f.node);
+  f.arr.splice(f.index + 1, 0, c);
+  ui.flashId = c.id; commit();
+}
+function dupWorkout(id, open) {
+  const w = workouts.find(x => x.id === id);
+  const c = { ...w, id: uid(), name: w.name + ' copy', items: w.items.map(cloneNode) };
+  workouts.splice(workouts.indexOf(w) + 1, 0, c);
+  if (open) { ui.editId = c.id; ui.targetId = null; scrollTo(0, 0); } else ui.flashId = c.id;
+  commit();
+}
+function delWorkout(id) {
+  const w = workouts.find(x => x.id === id);
+  const done = undoable(`“${w.name || 'Untitled'}” deleted`);
+  workouts = workouts.filter(x => x !== w);
+  if (ui.editId === id) { ui.view = 'list'; scrollTo(0, 0); }
+  commit(); done();
+}
+function focusName() {
+  setTimeout(() => { const n = $('#name'); if (n) { n.focus(); n.select(); } }, 50);
+}
+
+const actions = {
+  settings: () => openSettings(),
+  new() {
+    const w = { id: uid(), name: 'New workout', skipLastRest: true,
+      items: [group(4, [block('go', 30), block('rest', 30)])] };
+    workouts.unshift(w); saveWorkouts();
+    actions.edit(w.id); focusName();
+  },
+  edit(id) { ui.view = 'edit'; ui.editId = id; ui.targetId = null; render(); scrollTo(0, 0); },
+  play(id) { startWorkout(workouts.find(w => w.id === id)); },
+  back() { ui.view = 'list'; render(); scrollTo(0, 0); },
+  'play-cur'() { startWorkout(curW()); },
+  add(id, b) {
+    const t = b.dataset.type, n = block(t, DEFAULT_DUR[t]);
+    targetArr().push(n); ui.flashId = n.id; commit();
+  },
+  'add-group'() {
+    const g = group(3, []);
+    targetArr().push(g); ui.targetId = g.id; ui.flashId = g.id; commit();
+  },
+  'clear-target'() { ui.targetId = null; render(); },
+  'reps-dec'(id) { const n = findNode(curW().items, id).node; n.reps = Math.max(1, n.reps - 1); commit(); },
+  'reps-inc'(id) { const n = findNode(curW().items, id).node; n.reps = Math.min(99, n.reps + 1); commit(); },
+  'cycle-type'(id) {
+    const n = findNode(curW().items, id).node;
+    n.type = TYPE_ORDER[(TYPE_ORDER.indexOf(n.type) + 1) % TYPE_ORDER.length];
+    commit();
+  },
+  'edit-block'(id) { openBlockSheet(id); },
+  'node-menu'(id) { openNodeMenu(id); },
+  'workout-menu'() { openWorkoutMenu(); },
+};
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  // The repeat you last touched is where the add bar puts new blocks.
+  if (ui.view === 'edit' && !e.target.closest('.addbar, .bar, .name-input')) {
+    const g = e.target.closest('.tree') ? e.target.closest('.group') : null;
+    const id = g ? g.dataset.id : null;
+    if (id !== ui.targetId) { ui.targetId = id; render(); }
+  }
+  if (!b || b.disabled) return;
+  const id = b.closest('[data-id]')?.dataset.id;
+  actions[b.dataset.act]?.(id, b, e);
+});
+
+// −1 / +1 second on each block row. Hold to repeat, speeding up the longer you hold.
+let hold = null;
+app.addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-hold]');
+  if (!b) return;
+  e.preventDefault();
+  const n = findNode(curW().items, b.closest('[data-id]').dataset.id)?.node;
+  if (!n) return;
+  const d = Number(b.dataset.hold);
+  const durEl = b.closest('.row').querySelector('.row-dur');
+  const step = () => { n.dur = clamp(n.dur + d, 1, 5999); durEl.textContent = fmt(n.dur); };
+  step();
+  let count = 0;
+  const loop = () => { step(); count++; hold.t = setTimeout(loop, count > 25 ? 35 : count > 10 ? 70 : 120); };
+  hold = { t: setTimeout(loop, 400) };
+});
+const endHold = () => { if (!hold) return; clearTimeout(hold.t); hold = null; commit(); };
+window.addEventListener('pointerup', endHold);
+window.addEventListener('pointercancel', endHold);
+
+app.addEventListener('input', e => {
+  if (e.target.id === 'name') { curW().name = e.target.value; saveWorkouts(); }
+});
+app.addEventListener('keydown', e => {
+  if (e.target.id === 'name' && e.key === 'Enter') e.target.blur();
+});
+
+/* ───────────────────────── Gestures: swipe, hold, drag ─────────────────────────
+   Swipe a block left to delete, right to duplicate.
+   Press and hold a block, repeat or workout, then drag to move it.
+   Press and hold a workout without moving to open its menu. */
+
+const SLOP = 10, HOLD_MS = 380, SWIPE_TRIGGER = 88;
+let gest = null, suppressUntil = 0;
+
+window.addEventListener('click', e => {
+  if (performance.now() < suppressUntil) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+app.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => {
+  if (gest && gest.mode !== 'pending' && e.cancelable) e.preventDefault();
+}, { passive: false });
+
+app.addEventListener('pointerdown', e => {
+  if (gest || e.button || run) return;
+  if (e.target.closest('.stepper, .more, input')) return;
+  const hit = e.target.closest('.row, .group-head, .card');
+  if (!hit) return;
+  const el = hit.classList.contains('group-head') ? hit.parentElement : hit;
+  gest = { el, id: el.dataset.id, card: el.classList.contains('card'), mode: 'pending', moved: false,
+    x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
+  gest.timer = setTimeout(beginDrag, HOLD_MS);
+});
+window.addEventListener('pointermove', e => {
+  if (!gest) return;
+  const g = gest;
+  g.x = e.clientX; g.y = e.clientY;
+  const dx = g.x - g.x0, dy = g.y - g.y0;
+  if (g.mode === 'pending') {
+    if (!g.card && Math.abs(dx) > SLOP && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      clearTimeout(g.timer);
+      g.mode = 'swipe';
+      g.rect = g.el.getBoundingClientRect();
+      g.el.classList.add('swiping');
+    } else if (Math.hypot(dx, dy) > SLOP) {
+      clearTimeout(g.timer); gest = null; return;
+    }
+  }
+  if (g.mode === 'swipe') moveSwipe(g, dx);
+  if (g.mode === 'drag') { if (Math.hypot(dx, dy) > 6) g.moved = true; updateDrag(g); }
+});
+window.addEventListener('pointerup', () => endGesture(true));
+window.addEventListener('pointercancel', () => endGesture(false));
+
+function endGesture(ok) {
+  const g = gest;
+  if (!g) return;
+  clearTimeout(g.timer);
+  gest = null;
+  if (g.mode === 'pending') return;
+  suppressUntil = performance.now() + 350;
+  if (g.mode === 'swipe') {
+    const dx = g.x - g.x0, fire = ok && Math.abs(dx) > SWIPE_TRIGGER;
+    g.hint?.remove();
+    if (fire) return dx < 0 ? deleteNode(g.id) : duplicateNode(g.id);
+    g.el.style.transition = 'transform .25s cubic-bezier(.2, .9, .25, 1)';
+    g.el.style.transform = '';
+    setTimeout(() => { g.el.style.transition = ''; g.el.classList.remove('swiping'); }, 260);
+    return;
+  }
+  finishDrag(g, ok);
+}
+
+function moveSwipe(g, dx) {
+  const r = g.rect, left = dx < 0, w = Math.abs(dx);
+  g.el.style.transform = `translateX(${dx}px)`;
+  if (!g.hint) { g.hint = document.createElement('div'); document.body.appendChild(g.hint); }
+  g.hint.className = `swipe-hint ${left ? 'del' : 'dup'}${w > SWIPE_TRIGGER ? ' armed' : ''}`;
+  g.hint.textContent = left ? 'Delete' : 'Duplicate';
+  Object.assign(g.hint.style, {
+    top: r.top + 'px', height: r.height + 'px',
+    left: (left ? r.right + dx + 6 : r.left) + 'px', width: Math.max(0, w - 6) + 'px',
+  });
+}
+
+function beginDrag() {
+  const g = gest;
+  if (!g || g.mode !== 'pending') return;
+  g.mode = 'drag';
+  const r = g.el.getBoundingClientRect();
+  g.offY = g.y - r.top;
+  g.ghost = g.el.cloneNode(true);
+  g.ghost.classList.add('drag-ghost');
+  g.ghost.classList.remove('target', 'flash');
+  Object.assign(g.ghost.style, { width: r.width + 'px', left: r.left + 'px', top: '0px' });
+  document.body.appendChild(g.ghost);
+  g.line = document.createElement('div');
+  g.line.className = 'drop-line';
+  document.body.appendChild(g.line);
+  g.el.classList.add('drag-src');
+  document.body.classList.add('dragging');
+  dragLoop();
+}
+
+function dragLoop() {
+  const g = gest;
+  if (!g || g.mode !== 'drag') return;
+  if (g.moved) {
+    const top = 110, bottom = innerHeight - 150;
+    if (g.y < top) scrollBy(0, -(top - g.y) / 5);
+    else if (g.y > bottom) scrollBy(0, (g.y - bottom) / 5);
+  }
+  updateDrag(g);
+  g.raf = requestAnimationFrame(dragLoop);
+}
+
+function updateDrag(g) {
+  g.ghost.style.transform = `translateY(${g.y - g.offY}px) scale(1.02)`;
+  const slots = dropSlots(g);
+  g.slot = slots.reduce((a, s) => (!a || Math.abs(s.y - g.y) < Math.abs(a.y - g.y) ? s : a), null);
+  if (g.slot && g.moved) {
+    Object.assign(g.line.style, { display: 'block', top: g.slot.y - 1.5 + 'px', left: g.slot.left + 14 + 'px', width: g.slot.width - 28 + 'px' });
+  } else g.line.style.display = 'none';
+}
+
+// Every place the dragged item could land: before each sibling and at the end of each container.
+function dropSlots(g) {
+  const conts = g.card
+    ? [[app.querySelector('.cards'), null]]
+    : [[app.querySelector('.tree'), null],
+       ...[...app.querySelectorAll('.group-body')].filter(b => !g.el.contains(b)).map(b => [b, b.parentElement.dataset.id])];
+  const slots = [];
+  for (const [c, pid] of conts) {
+    if (!c) continue;
+    const cr = c.getBoundingClientRect();
+    const kids = [...c.children].filter(k => k.dataset.id);
+    const add = (index, y) => slots.push({ pid, index, y, left: cr.left, width: cr.width });
+    if (!kids.length) { add(0, cr.top + cr.height / 2); continue; }
+    const rs = kids.map(k => k.getBoundingClientRect());
+    const pad = pid ? 0 : 5;
+    kids.forEach((k, i) => add(i, i ? (rs[i - 1].bottom + rs[i].top) / 2 : rs[0].top - pad));
+    add(kids.length, rs[rs.length - 1].bottom + pad);
+  }
+  return slots;
+}
+
+function finishDrag(g, ok) {
+  cancelAnimationFrame(g.raf);
+  g.ghost.remove(); g.line.remove();
+  g.el.classList.remove('drag-src');
+  document.body.classList.remove('dragging');
+  if (!ok) return;
+  if (!g.moved) { if (g.card) openCardMenu(g.id); return; }
+  const s = g.slot;
+  if (!s) return;
+  let to = s.index;
+  if (g.card) {
+    const from = workouts.findIndex(w => w.id === g.id);
+    const [w] = workouts.splice(from, 1);
+    if (from < to) to--;
+    workouts.splice(to, 0, w);
+  } else {
+    const items = curW().items;
+    const f = findNode(items, g.id);
+    const dest = s.pid ? findNode(items, s.pid).node.items : items;
+    f.arr.splice(f.index, 1);
+    if (f.arr === dest && f.index < to) to--;
+    dest.splice(to, 0, f.node);
+  }
+  ui.flashId = g.id;
+  commit();
+}
+
+/* ───────────────────────── Bottom sheets ───────────────────────── */
+
+const sheetRoot = $('#sheet-root');
+let sheetHandler = null;
+
+function openSheet(html, onAct, style = '') {
+  sheetRoot.innerHTML = `<div class="backdrop" data-sact="close"></div>
+    <div class="sheet" role="dialog" style="${style}">${html}</div>`;
+  sheetHandler = onAct;
+  sheetRoot.getBoundingClientRect();
+  sheetRoot.classList.add('open');
+}
+function closeSheet() {
+  sheetRoot.classList.remove('open');
+  sheetHandler = null;
+  document.activeElement?.blur?.();
+  setTimeout(() => { if (!sheetRoot.classList.contains('open')) sheetRoot.innerHTML = ''; }, 300);
+}
+sheetRoot.addEventListener('click', e => {
+  const b = e.target.closest('[data-sact]');
+  if (!b) return;
+  if (b.dataset.sact === 'close') return closeSheet();
+  sheetHandler?.(b.dataset.sact, b);
+});
+
+const WH = 40; // wheel row height, matches .wi in CSS
+function wheelHTML(id, max) {
+  let s = `<div class="wheel" id="${id}"><div class="wsp"></div>`;
+  for (let i = 0; i <= max; i++) s += `<div class="wi">${i}</div>`;
+  return s + '<div class="wsp"></div></div>';
+}
+
+function openBlockSheet(id) {
+  const n = findNode(curW().items, id)?.node;
+  if (!n) return;
+  openSheet(`
+    <div class="sheet-grab"></div>
+    <div class="seg">${TYPE_ORDER.map(t =>
+      `<button data-sact="type" data-type="${t}" style="--c:${TYPES[t].color};--ink:${TYPES[t].ink}">${TYPES[t].say}</button>`).join('')}</div>
+    <div class="wheels">
+      ${wheelHTML('wh-min', 99)}<span class="wu">min</span>
+      ${wheelHTML('wh-sec', 59)}<span class="wu">sec</span>
+    </div>
+    <input class="label-input" id="sd-label" placeholder="Label (optional)" maxlength="24" value="${esc(n.label)}" enterkeyhint="done" autocomplete="off">
+    <button class="sheet-done" data-sact="close">Done</button>`,
+    (act, b) => { if (act === 'type') { n.type = b.dataset.type; sync(); commit(); } });
+  const sheet = $('.sheet', sheetRoot);
+  const sync = () => sheet.querySelectorAll('[data-sact=type]').forEach(x => x.classList.toggle('on', x.dataset.type === n.type));
+  sync();
+
+  const wm = $('#wh-min'), ws = $('#wh-sec');
+  wm.scrollTop = Math.floor(n.dur / 60) * WH;
+  ws.scrollTop = (n.dur % 60) * WH;
+  let settle = 0;
+  const read = () => {
+    const m = clamp(Math.round(wm.scrollTop / WH), 0, 99), s = clamp(Math.round(ws.scrollTop / WH), 0, 59);
+    const d = Math.max(1, m * 60 + s);
+    if (d !== n.dur) { n.dur = d; saveWorkouts(); }
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      if (!wm.isConnected) return;
+      if (m === 0 && s === 0) ws.scrollTo({ top: WH, behavior: 'smooth' });
+      render();
+    }, 160);
+  };
+  for (const w of [wm, ws]) {
+    w.addEventListener('scroll', read, { passive: true });
+    w.addEventListener('click', e => {
+      const it = e.target.closest('.wi');
+      if (it) w.scrollTo({ top: Number(it.textContent) * WH, behavior: 'smooth' });
+    });
+  }
+  const label = $('#sd-label');
+  label.addEventListener('input', () => { n.label = label.value; commit(); });
+  label.addEventListener('keydown', e => { if (e.key === 'Enter') label.blur(); });
+}
+
+function openNodeMenu(id) {
+  const w = curW();
+  const f = findNode(w.items, id);
+  if (!f) return;
+  const { node, arr, index, parent } = f;
+  const prevIsGroup = index > 0 && arr[index - 1].kind === 'group';
+  const opts = [
+    node.kind === 'group' ? ['ungroup', 'Remove Repeat, Keep Blocks', true] : ['wrap', 'Repeat This Block', true],
+    ['up', 'Move Up', index > 0],
+    ['down', 'Move Down', index < arr.length - 1],
+    ['into', 'Move Into Repeat Above', prevIsGroup],
+    ['out', 'Move Out of Repeat', !!parent],
+  ].filter(o => o[2]);
+  openSheet(`
+    <div class="sheet-grab"></div>
+    <div class="action-list">${opts.map(o => `<button data-sact="${o[0]}">${o[1]}</button>`).join('')}</div>
+    <button class="sheet-cancel" data-sact="close">Cancel</button>`,
+    act => {
+      switch (act) {
+        case 'up': arr.splice(index - 1, 0, arr.splice(index, 1)[0]); break;
+        case 'down': arr.splice(index + 1, 0, arr.splice(index, 1)[0]); break;
+        case 'into': arr.splice(index, 1); arr[index - 1].items.push(node); break;
+        case 'out': {
+          arr.splice(index, 1);
+          const pf = findNode(w.items, parent.id);
+          pf.arr.splice(pf.index + 1, 0, node);
+          break;
+        }
+        case 'wrap': { const g = group(2, [node]); arr.splice(index, 1, g); ui.targetId = g.id; break; }
+        case 'ungroup': arr.splice(index, 1, ...node.items); break;
+      }
+      closeSheet(); commit();
+    });
+}
+
+function openWorkoutMenu() {
+  const w = curW();
+  openSheet(`
+    <div class="sheet-grab"></div>
+    <div class="set-group">
+      <label class="set-row"><span>Skip the rest at the very end</span>
+        <input type="checkbox" class="switch" data-sact="skip" ${w.skipLastRest ? 'checked' : ''}></label>
+    </div>
+    <div class="action-list spaced">
+      <button data-sact="dup">Duplicate Workout</button>
+      <button data-sact="del" class="red">Delete Workout</button>
+    </div>
+    <button class="sheet-done" data-sact="close">Done</button>`,
+    (act, b) => {
+      if (act === 'skip') { w.skipLastRest = b.checked; commit(); }
+      if (act === 'dup') { closeSheet(); dupWorkout(w.id, true); }
+      if (act === 'del') { closeSheet(); delWorkout(w.id); }
+    });
+}
+
+function openCardMenu(id) {
+  openSheet(`
+    <div class="sheet-grab"></div>
+    <div class="action-list">
+      <button data-sact="rename">Rename</button>
+      <button data-sact="dup">Duplicate</button>
+      <button data-sact="del" class="red">Delete</button>
+    </div>
+    <button class="sheet-cancel" data-sact="close">Cancel</button>`,
+    act => {
+      closeSheet();
+      if (act === 'rename') { actions.edit(id); focusName(); }
+      if (act === 'dup') dupWorkout(id, false);
+      if (act === 'del') delWorkout(id);
+    });
+}
+
+function openSettings() {
+  openSheet(`
+    <div class="sheet-grab"></div>
+    <h2>Settings</h2>
+    <div class="set-group">
+    <div class="set-row"><span>Get-ready countdown</span>
+      <div class="seg small">${[0, 3, 5, 10].map(s =>
+        `<button data-sact="prep" data-s="${s}" class="${settings.prep === s ? 'on' : ''}">${s ? s + 's' : 'Off'}</button>`).join('')}</div></div>
+    <label class="set-row"><span>Beeps</span><input type="checkbox" class="switch" data-sact="sound" ${settings.sound ? 'checked' : ''}></label>
+    <label class="set-row"><span>Voice callouts</span><input type="checkbox" class="switch" data-sact="voice" ${settings.voice ? 'checked' : ''}></label>
+    <div class="set-row"><span>Screen</span><span class="muted wake-status">${wakeStatusText()}</span></div>
+    <div class="set-row"><span>Version</span><span class="muted">Build ${BUILD}</span></div>
+    </div>
+    <button class="sheet-done" data-sact="close">Done</button>`,
+    (act, b) => {
+      if (act === 'prep') {
+        settings.prep = Number(b.dataset.s);
+        sheetRoot.querySelectorAll('[data-sact=prep]').forEach(x => x.classList.toggle('on', x === b));
+      }
+      if (act === 'sound' || act === 'voice') settings[act] = b.checked;
+      saveSettings();
+    });
+}
+
+/* ───────────────────────── Timer engine ───────────────────────── */
+
+let run = null;
+
+function startWorkout(w) {
+  if (!w) return;
+  const steps = stepsFor(w);
+  if (!steps.length) return;
+  hideToast();
+  unlockAudio();
+  requestWake();
+  const seq = settings.prep > 0 ? [{ type: 'prep', dur: settings.prep, label: '', path: [] }, ...steps] : steps;
+  const offsets = [];
+  let acc = 0;
+  for (const s of seq) { offsets.push(acc); if (s.type !== 'prep') acc += s.dur; }
+  run = { w, steps: seq, offsets, workTotal: acc, idx: 0, endAt: performance.now() + seq[0].dur * 1000,
+    remain: seq[0].dur * 1000, paused: false, lastSec: null, raf: 0, done: false };
+  buildRunDOM();
+  enterStep();
+  run.raf = requestAnimationFrame(tick);
+}
+
+function buildRunDOM() {
+  $('#run')?.remove();
+  const el = document.createElement('div');
+  el.id = 'run';
+  el.innerHTML = `
+    <div class="run-top">
+      <button class="run-icon" data-ract="close" aria-label="End workout">${ICON.x}</button>
+      <div class="run-round" id="r-round"></div>
+      <div class="run-total" id="r-total"></div>
+    </div>
+    <div class="run-center">
+      <div class="run-word" id="r-word"></div>
+      <div class="ring-wrap">
+        <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+          <circle class="ring-track" cx="100" cy="100" r="92"/>
+          <circle class="ring-bar" id="r-bar" cx="100" cy="100" r="92"/>
+        </svg>
+        <div class="ring-inner">
+          <div class="run-num" id="r-num"></div>
+          <div class="run-label" id="r-label"></div>
+        </div>
+      </div>
+    </div>
+    <div class="run-bottom">
+      <div class="run-next" id="r-next"></div>
+      <div class="run-progress">
+        ${timelineHTML(run.steps.filter(s => s.type !== 'prep'))}
+        <div class="run-shade" id="r-shade"></div>
+        <div class="run-marker" id="r-marker"></div>
+      </div>
+      <div class="run-controls">
+        <button class="run-icon lg" data-ract="prev" aria-label="Previous">${ICON.prev}</button>
+        <button class="run-play" data-ract="toggle" id="r-toggle" aria-label="Pause">${ICON.pause}</button>
+        <button class="run-icon lg" data-ract="next" aria-label="Skip">${ICON.next}</button>
+      </div>
+    </div>
+    <div class="run-paused">PAUSED</div>`;
+  document.body.appendChild(el);
+  document.body.classList.add('running');
+
+  // Tap anywhere to pause or resume. Swipe left to skip, right to go back.
+  let sx = 0, sy = 0, swipedAt = 0;
+  el.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
+  el.addEventListener('pointerup', e => {
+    if (!run || run.done) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      swipedAt = performance.now();
+      runAct(dx < 0 ? 'next' : 'prev');
+    }
+  });
+  el.addEventListener('click', e => {
+    if (!run || performance.now() - swipedAt < 400) return;
+    const b = e.target.closest('[data-ract]');
+    if (b) runAct(b.dataset.ract, b);
+    else if (!run.done) runAct('toggle');
+  });
+}
+
+function runAct(act, b) {
+  unlockAudio();
+  const now = performance.now();
+  switch (act) {
+    case 'toggle': setPaused(!run.paused); break;
+    case 'prev': {
+      const s = run.steps[run.idx];
+      const elapsed = s.dur * 1000 - run.remain;
+      if (elapsed < 2500 && run.idx > 0) run.idx--;
+      jumpTo(run.idx, now);
+      break;
+    }
+    case 'next':
+      if (run.idx < run.steps.length - 1) jumpTo(run.idx + 1, now); else finish();
+      break;
+    case 'close':
+      if (b.classList.contains('arm')) return endRun();
+      b.classList.add('arm'); b.textContent = 'End';
+      setTimeout(() => { if (b.isConnected) { b.classList.remove('arm'); b.innerHTML = ICON.x; } }, 2500);
+      break;
+    case 'close-now': endRun(); break;
+    case 'again': { const w = run.w; endRun(); startWorkout(w); break; }
+  }
+}
+
+function jumpTo(i, now) {
+  run.idx = i;
+  run.remain = run.steps[i].dur * 1000;
+  run.endAt = now + run.remain;
+  enterStep();
+  draw();
+}
+
+function setPaused(p) {
+  run.paused = p;
+  if (!p) run.endAt = performance.now() + run.remain;
+  const el = $('#run');
+  el.classList.toggle('paused', p);
+  const t = $('#r-toggle');
+  t.innerHTML = p ? ICON.play : ICON.pause;
+  t.setAttribute('aria-label', p ? 'Resume' : 'Pause');
+  if (p && 'speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+function roundText(path) {
+  const levels = path.filter(p => p.n > 1);
+  if (!levels.length) return '';
+  if (levels.length === 1) return `Round ${levels[0].i} of ${levels[0].n}`;
+  const names = ['Round', 'Set', 'Rep'];
+  return levels.map((p, k) => `${names[k] || ''} ${p.i}/${p.n}`.trim()).join('  ·  ');
+}
+
+function enterStep() {
+  const s = run.steps[run.idx];
+  const t = s.type === 'prep' ? PREP : TYPES[s.type];
+  const el = $('#run');
+  el.style.setProperty('--rb', t.color);
+  el.style.setProperty('--ink', t.ink);
+  document.querySelector('meta[name=theme-color]').content = t.color;
+  $('#r-word').textContent = t.word;
+  $('#r-label').textContent = s.label || '';
+  $('#r-round').textContent = roundText(s.path);
+  const nx = run.steps[run.idx + 1];
+  $('#r-next').innerHTML = nx
+    ? `<span class="cap">Next</span><span class="nx"><i style="background:${TYPES[nx.type].color}"></i>${esc(nx.label || TYPES[nx.type].say)}<span class="nx-dur">${fmtShort(nx.dur)}</span></span>`
+    : `<span class="cap">Next</span><span class="nx">Finish</span>`;
+  run.lastSec = null;
+  if (!run.paused) {
+    CUE[s.type]();
+    say(s.label ? `${t.say}. ${s.label}` : t.say);
+  }
+}
+
+function tick() {
+  if (!run || run.done) return;
+  const now = performance.now();
+  if (!run.paused) {
+    let rem = run.endAt - now;
+    if (rem <= 0) {
+      if (run.idx >= run.steps.length - 1) return finish();
+      // Advance (possibly several steps if the page was suspended).
+      while (rem <= 0 && run.idx < run.steps.length - 1) {
+        run.idx++;
+        run.endAt += run.steps[run.idx].dur * 1000;
+        rem = run.endAt - now;
+      }
+      if (rem <= 0) return finish();
+      enterStep();
+    }
+    run.remain = rem;
+  }
+  draw();
+  run.raf = requestAnimationFrame(tick);
+}
+
+function draw() {
+  const s = run.steps[run.idx];
+  const durMs = s.dur * 1000;
+  const frac = clamp(run.remain / durMs, 0, 1);
+  $('#r-bar').style.strokeDashoffset = RING_C * (1 - frac);
+
+  const sec = Math.ceil(run.remain / 1000);
+  if (sec !== run.lastSec) {
+    if (!run.paused && run.lastSec !== null && sec >= 1 && sec <= 3 && s.dur > 3) CUE.count();
+    run.lastSec = sec;
+    const num = $('#r-num');
+    num.textContent = sec >= 60 ? fmt(sec) : sec;
+    num.classList.toggle('long', sec >= 60);
+  }
+
+  const done = run.offsets[run.idx] + (s.type === 'prep' ? 0 : (durMs - run.remain) / 1000);
+  $('#r-total').textContent = fmt(Math.ceil(run.workTotal - done));
+  const pct = run.workTotal ? (done / run.workTotal) * 100 : 0;
+  $('#r-marker').style.left = pct + '%';
+  $('#r-shade').style.width = pct + '%';
+}
+
+function finish() {
+  run.done = true;
+  cancelAnimationFrame(run.raf);
+  const el = $('#run');
+  el.classList.remove('paused');
+  el.style.setProperty('--rb', TYPES.go.color);
+  el.style.setProperty('--ink', TYPES.go.ink);
+  document.querySelector('meta[name=theme-color]').content = TYPES.go.color;
+  el.innerHTML = `
+    <div class="done">
+      <div class="done-check">${ICON.check}</div>
+      <div class="done-word">Done</div>
+      <div class="done-sub">${esc(run.w.name)} · ${fmt(run.workTotal)}</div>
+      <div class="done-actions">
+        <button class="btn-ink" data-ract="again">Again</button>
+        <button class="btn-soft" data-ract="close-now">Close</button>
+      </div>
+    </div>`;
+  CUE.done();
+  say('Workout complete. Nice work.');
+}
+
+function endRun() {
+  if (!run) return;
+  cancelAnimationFrame(run.raf);
+  run = null;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  $('#run')?.remove();
+  document.body.classList.remove('running');
+  document.querySelector('meta[name=theme-color]').content = '#000000';
+  render();
+}
+
+/* ───────────────────────── Boot ───────────────────────── */
+
+// Home Screen apps stay frozen in the background, so check for a newer build whenever the app comes forward.
+const fileSig = () => Promise.all(['index.html', 'app.js', 'styles.css']
+  .map(f => fetch(f, { cache: 'no-store' }).then(r => r.ok ? r.text() : Promise.reject())))
+  .then(t => t.join('\u0000'));
+let bootSig = null;
+fileSig().then(s => { bootSig = s; }).catch(() => {});
+async function checkForUpdate() {
+  if (document.visibilityState !== 'visible' || !bootSig || run) return;
+  try {
+    const now = await fileSig();
+    const busy = run || gest || sheetRoot.classList.contains('open') || document.activeElement?.tagName === 'INPUT';
+    if (now !== bootSig && !busy) location.reload();
+  } catch {}
+}
+document.addEventListener('visibilitychange', checkForUpdate);
+window.addEventListener('pageshow', checkForUpdate);
+
+render();
+requestWake();
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
