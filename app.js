@@ -373,6 +373,7 @@ function showToast(text, undo) {
   $('#toast')?.remove();
   const el = document.createElement('div');
   el.id = 'toast';
+  el.setAttribute('role', 'status');
   el.className = ui.view === 'edit' ? 'above-bar' : '';
   el.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
   document.body.appendChild(el);
@@ -424,11 +425,17 @@ function dupWorkout(id, open) {
   commit();
 }
 function delWorkout(id) {
-  const w = workouts.find(x => x.id === id);
-  const done = undoable(`“${w.name || 'Untitled'}” deleted`);
-  workouts = workouts.filter(x => x !== w);
+  const i = workouts.findIndex(x => x.id === id);
+  if (i < 0) return;
+  const [w] = workouts.splice(i, 1);
   if (ui.view === 'edit' && ui.editId === id) { saveWorkouts(); actions.back(); ui.view = 'list'; } else commit();
-  done();
+  // Undo puts back just this workout where it was, leaving anything changed in the meantime alone.
+  showToast(`“${w.name || 'Untitled'}” deleted`, () => {
+    if (workouts.some(x => x.id === w.id)) return;
+    workouts.splice(Math.min(i, workouts.length), 0, w);
+    ui.flashId = w.id;
+    commit();
+  });
 }
 function focusName() {
   setTimeout(() => { const n = $('#name'); if (n) { n.focus(); n.select(); } }, 150);
@@ -515,12 +522,16 @@ app.addEventListener('keydown', e => {
 });
 
 /* ───────────────────────── Gestures: swipe, hold, drag ─────────────────────────
-   Swipe a block left to delete, right to duplicate.
+   Swipe a workout or block left to delete it; the toast offers Undo for a few seconds.
+   Swipe a block right to duplicate it.
    Press and hold a block, repeat or workout, then drag to move it.
-   Press and hold a workout without moving to open its menu. */
+   Press and hold a workout without moving to open its menu (which also has Move up / Move down). */
 
 const SLOP = 8, HOLD_MS = 450, SWIPE_TRIGGER = 88;
-let gest = null, suppressUntil = 0;
+const EASE = 'cubic-bezier(.2, .9, .25, 1)';
+let gest = null, suppressUntil = 0, animating = false;
+const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const buzz = ms => { try { navigator.vibrate?.(ms); } catch {} };
 
 window.addEventListener('click', e => {
   if (performance.now() < suppressUntil) { e.stopPropagation(); e.preventDefault(); }
@@ -533,26 +544,32 @@ app.addEventListener('touchmove', e => {
 }, { passive: false });
 
 app.addEventListener('pointerdown', e => {
-  if (gest || e.button || run) return;
+  if (gest || animating || e.button || run) return;
   if (e.target.closest('.stepper, .more, input')) return;
   const hit = e.target.closest('.row, .group-head, .card');
   if (!hit) return;
   const el = hit.classList.contains('group-head') ? hit.parentElement : hit;
   gest = { el, id: el.dataset.id, card: el.classList.contains('card'), mode: 'pending', moved: false,
-    x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
+    x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, vx: 0 };
   gest.timer = setTimeout(beginDrag, HOLD_MS);
 });
 window.addEventListener('pointermove', e => {
   if (!gest) return;
   const g = gest;
-  g.x = e.clientX; g.y = e.clientY;
+  const dt = e.timeStamp - g.t;
+  if (dt > 0) g.vx = g.vx * 0.6 + ((e.clientX - g.x) / dt) * 0.4;
+  g.x = e.clientX; g.y = e.clientY; g.t = e.timeStamp;
   const dx = g.x - g.x0, dy = g.y - g.y0;
   if (g.mode === 'pending') {
     // A swipe has to start clearly sideways; anything diagonal is left to the scroller.
-    if (!g.card && Math.abs(dx) > SLOP + 4 && Math.abs(dx) > Math.abs(dy) * 2) {
+    // Workouts only swipe left, which also keeps clear of the browser's back swipe.
+    const sideways = Math.abs(dx) > SLOP + 4 && Math.abs(dx) > Math.abs(dy) * 2;
+    if (sideways && (dx < 0 || !g.card)) {
       clearTimeout(g.timer);
       g.mode = 'swipe';
       g.rect = g.el.getBoundingClientRect();
+      g.trig = g.card ? Math.max(96, g.rect.width * 0.3) : SWIPE_TRIGGER;
+      g.clipTop = Math.max(g.rect.top, $('.bar', app)?.getBoundingClientRect().bottom || 0);
       g.el.classList.add('swiping');
     } else if (Math.hypot(dx, dy) > SLOP) {
       clearTimeout(g.timer); gest = null; return;
@@ -561,10 +578,10 @@ window.addEventListener('pointermove', e => {
   if (g.mode === 'swipe') moveSwipe(g, dx);
   if (g.mode === 'drag') { if (Math.hypot(dx, dy) > 6) g.moved = true; updateDrag(g); }
 });
-window.addEventListener('pointerup', () => endGesture(true));
-window.addEventListener('pointercancel', () => endGesture(false));
+window.addEventListener('pointerup', e => endGesture(true, e));
+window.addEventListener('pointercancel', e => endGesture(false, e));
 
-function endGesture(ok) {
+function endGesture(ok, e) {
   const g = gest;
   if (!g) return;
   clearTimeout(g.timer);
@@ -572,10 +589,15 @@ function endGesture(ok) {
   if (g.mode === 'pending') return;
   suppressUntil = performance.now() + 350;
   if (g.mode === 'swipe') {
-    const dx = g.x - g.x0, fire = ok && Math.abs(dx) > SWIPE_TRIGGER;
+    const dx = g.card ? Math.min(0, g.x - g.x0) : g.x - g.x0;
+    // A quick flick left counts too, unless the finger came to rest before lifting.
+    const flick = dx < -40 && g.vx < -0.5 && e.timeStamp - g.t < 80;
+    if (ok && dx < 0 && (-dx > g.trig || flick)) {
+      return slideAway(g, () => (g.card ? delWorkout(g.id) : deleteNode(g.id)));
+    }
     g.hint?.remove();
-    if (fire) return dx < 0 ? deleteNode(g.id) : duplicateNode(g.id);
-    g.el.style.transition = 'transform .25s cubic-bezier(.2, .9, .25, 1)';
+    if (ok && dx > g.trig) return duplicateNode(g.id);
+    g.el.style.transition = `transform .25s ${EASE}`;
     g.el.style.transform = '';
     setTimeout(() => { g.el.style.transition = ''; g.el.classList.remove('swiping'); }, 260);
     return;
@@ -584,21 +606,51 @@ function endGesture(ok) {
 }
 
 function moveSwipe(g, dx) {
-  const r = g.rect, left = dx < 0, w = Math.abs(dx);
+  if (g.card) dx = Math.min(0, dx);
+  const r = g.rect, left = g.card || dx < 0, w = Math.abs(dx), armed = w > g.trig;
   g.el.style.transform = `translateX(${dx}px)`;
   if (!g.hint) { g.hint = document.createElement('div'); document.body.appendChild(g.hint); }
-  g.hint.className = `swipe-hint ${left ? 'del' : 'dup'}${w > SWIPE_TRIGGER ? ' armed' : ''}`;
+  if (armed !== g.armed) { g.armed = armed; if (armed) buzz(8); }
+  g.hint.className = `swipe-hint ${left ? 'del' : 'dup'}${armed ? ' armed' : ''}`;
   g.hint.textContent = left ? 'Delete' : 'Duplicate';
   Object.assign(g.hint.style, {
-    top: r.top + 'px', height: r.height + 'px',
+    display: w > 6 ? '' : 'none',
+    top: g.clipTop + 'px', height: Math.max(0, r.bottom - g.clipTop) + 'px',
     left: (left ? r.right + dx + 6 : r.left) + 'px', width: Math.max(0, w - 6) + 'px',
   });
+}
+
+// A confirmed delete: the item leaves to the left, the gap closes, then the data changes.
+function slideAway(g, remove) {
+  const el = g.el, hint = g.hint, r = g.rect;
+  const finish = () => { hint?.remove(); animating = false; remove(); };
+  if (!motionOK()) return finish();
+  animating = true;
+  suppressUntil = performance.now() + 500;
+  el.style.transition = 'transform .18s ease-in';
+  el.style.transform = `translateX(${-(r.width + 24)}px)`;
+  if (hint) {
+    hint.classList.add('armed');
+    hint.style.transition = 'left .18s ease-in, width .18s ease-in, height .2s';
+    hint.style.left = r.left + 'px'; hint.style.width = r.width + 'px';
+  }
+  setTimeout(() => {
+    Object.assign(el.style, { height: el.offsetHeight + 'px', overflow: 'hidden' });
+    el.getBoundingClientRect();
+    el.style.transition = 'height .2s, min-height .2s, padding .2s, border-width .2s';
+    Object.assign(el.style, { height: '0', minHeight: '0', paddingTop: '0', paddingBottom: '0', borderTopWidth: '0' });
+    if (hint) hint.style.height = '0';
+    setTimeout(finish, 200);
+  }, 180);
 }
 
 function beginDrag() {
   const g = gest;
   if (!g || g.mode !== 'pending') return;
   g.mode = 'drag';
+  buzz(10);
+  document.body.classList.add('dragging');
+  if (g.card) return beginCardDrag(g);
   const r = g.el.getBoundingClientRect();
   g.offY = g.y - r.top;
   g.ghost = g.el.cloneNode(true);
@@ -610,7 +662,6 @@ function beginDrag() {
   g.line.className = 'drop-line';
   document.body.appendChild(g.line);
   g.el.classList.add('drag-src');
-  document.body.classList.add('dragging');
   dragLoop();
 }
 
@@ -627,6 +678,7 @@ function dragLoop() {
 }
 
 function updateDrag(g) {
+  if (g.card) return updateCardDrag(g);
   g.ghost.style.transform = `translateY(${g.y - g.offY}px) scale(1.02)`;
   const slots = dropSlots(g);
   g.slot = slots.reduce((a, s) => (!a || Math.abs(s.y - g.y) < Math.abs(a.y - g.y) ? s : a), null);
@@ -637,10 +689,8 @@ function updateDrag(g) {
 
 // Every place the dragged item could land: before each sibling and at the end of each container.
 function dropSlots(g) {
-  const conts = g.card
-    ? [[app.querySelector('.cards'), null]]
-    : [[app.querySelector('.tree'), null],
-       ...[...app.querySelectorAll('.group-body')].filter(b => !g.el.contains(b)).map(b => [b, b.parentElement.dataset.id])];
+  const conts = [[app.querySelector('.tree'), null],
+    ...[...app.querySelectorAll('.group-body')].filter(b => !g.el.contains(b)).map(b => [b, b.parentElement.dataset.id])];
   const slots = [];
   for (const [c, pid] of conts) {
     if (!c) continue;
@@ -658,29 +708,85 @@ function dropSlots(g) {
 
 function finishDrag(g, ok) {
   cancelAnimationFrame(g.raf);
+  document.body.classList.remove('dragging');
+  if (g.card) return finishCardDrag(g, ok);
   g.ghost.remove(); g.line.remove();
   g.el.classList.remove('drag-src');
-  document.body.classList.remove('dragging');
-  if (!ok) return;
-  if (!g.moved) { if (g.card) openCardMenu(g.id); return; }
+  if (!ok || !g.moved) return;
   const s = g.slot;
   if (!s) return;
   let to = s.index;
-  if (g.card) {
-    const from = workouts.findIndex(w => w.id === g.id);
-    const [w] = workouts.splice(from, 1);
-    if (from < to) to--;
-    workouts.splice(to, 0, w);
-  } else {
-    const items = curW().items;
-    const f = findNode(items, g.id);
-    const dest = s.pid ? findNode(items, s.pid).node.items : items;
-    f.arr.splice(f.index, 1);
-    if (f.arr === dest && f.index < to) to--;
-    dest.splice(to, 0, f.node);
-  }
+  const items = curW().items;
+  const f = findNode(items, g.id);
+  const dest = s.pid ? findNode(items, s.pid).node.items : items;
+  f.arr.splice(f.index, 1);
+  if (f.arr === dest && f.index < to) to--;
+  dest.splice(to, 0, f.node);
   ui.flashId = g.id;
   commit();
+}
+
+/* Workouts are a flat list, so the held one moves in place and the others step aside as it passes:
+   what you see while dragging is the order you get on release. Positions are measured once, in
+   layout coordinates, so neither the transforms nor the edge auto-scroll disturb them. */
+
+function beginCardDrag(g) {
+  g.kids = [...g.el.parentElement.children].filter(k => k.dataset.id);
+  g.from = g.to = g.kids.indexOf(g.el);
+  g.tops = g.kids.map(k => k.offsetTop);
+  g.hs = g.kids.map(k => k.offsetHeight);
+  g.sy0 = scrollY;
+  g.dy = 0;
+  g.el.classList.add('lifted');
+  if (motionOK()) for (const k of g.kids) if (k !== g.el) k.style.transition = `transform .22s ${EASE}`;
+  dragLoop();
+}
+
+function updateCardDrag(g) {
+  const n = g.kids.length, h = g.hs[g.from];
+  const top = clamp(g.tops[g.from] + (g.y - g.y0) + (scrollY - g.sy0),
+    g.tops[0] - 10, g.tops[n - 1] + g.hs[n - 1] - h + 10);
+  g.dy = top - g.tops[g.from];
+  g.el.style.transform = `translateY(${g.dy}px)`;
+  // A neighbour gives way once the held card's leading edge passes its middle.
+  let to = g.from;
+  g.kids.forEach((k, i) => {
+    if (i === g.from) return;
+    const mid = g.tops[i] + g.hs[i] / 2;
+    let shift = 0;
+    if (i < g.from && top < mid) { shift = h; to--; }
+    else if (i > g.from && top + h > mid) { shift = -h; to++; }
+    k.style.transform = shift ? `translateY(${shift}px)` : '';
+  });
+  if (to !== g.to) { g.to = to; buzz(5); }
+}
+
+function finishCardDrag(g, ok) {
+  const clear = () => {
+    for (const k of g.kids) k.style.transition = k.style.transform = '';
+    g.el.classList.remove('lifted', 'settling');
+  };
+  if (!g.moved) { clear(); if (ok) openCardMenu(g.id); return; }
+  const from = g.from, to = ok ? g.to : from;
+  if (!ok) for (const k of g.kids) if (k !== g.el) k.style.transform = '';
+  // Where the held card's slot now is, given the neighbours that moved past it.
+  let rest = 0;
+  for (let i = from + 1; i <= to; i++) rest += g.hs[i];
+  for (let i = to; i < from; i++) rest -= g.hs[i];
+  const done = () => {
+    animating = false;
+    clear();
+    if (to === from) return;
+    workouts.splice(to, 0, workouts.splice(from, 1)[0]);
+    commit();
+  };
+  if (!motionOK()) return done();
+  animating = true;
+  suppressUntil = performance.now() + 400;
+  g.el.classList.add('settling');
+  g.el.style.transition = `transform .2s ${EASE}, background-color .2s, box-shadow .2s`;
+  g.el.style.transform = `translateY(${rest}px)`;
+  setTimeout(done, 210);
 }
 
 /* ───────────────────────── Bottom sheets ───────────────────────── */
@@ -848,16 +954,20 @@ function openWorkoutMenu() {
 }
 
 function openCardMenu(id) {
+  const i = workouts.findIndex(w => w.id === id);
+  const opts = [['rename', 'Rename'], i > 0 && ['up', 'Move up'], i < workouts.length - 1 && ['down', 'Move down'],
+    ['dup', 'Duplicate'], ['del', 'Delete']].filter(Boolean);
   openSheet(`
-    <div class="action-list">
-      <button data-sact="rename">Rename</button>
-      <button data-sact="dup">Duplicate</button>
-      <button data-sact="del" class="danger">Delete</button>
-    </div>
+    <div class="action-list">${opts.map(o =>
+      `<button data-sact="${o[0]}"${o[0] === 'del' ? ' class="danger"' : ''}>${o[1]}</button>`).join('')}</div>
     <button class="sheet-cancel" data-sact="close">Cancel</button>`,
     act => {
       closeSheet();
       if (act === 'rename') { actions.edit(id); focusName(); }
+      if (act === 'up' || act === 'down') {
+        workouts.splice(i + (act === 'up' ? -1 : 1), 0, workouts.splice(i, 1)[0]);
+        ui.flashId = id; commit();
+      }
       if (act === 'dup') dupWorkout(id, false);
       if (act === 'del') delWorkout(id);
     });
@@ -1125,7 +1235,7 @@ async function checkForUpdate() {
   if (document.visibilityState !== 'visible' || !bootSig || run) return;
   try {
     const now = await fileSig();
-    const busy = run || gest || sheetRoot.classList.contains('open') || document.activeElement?.tagName === 'INPUT';
+    const busy = run || gest || animating || $('#toast') || sheetRoot.classList.contains('open') || document.activeElement?.tagName === 'INPUT';
     if (now !== bootSig && !busy) location.reload();
   } catch {}
 }
