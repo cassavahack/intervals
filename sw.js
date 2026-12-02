@@ -1,7 +1,8 @@
 // Network-first so updates show up right away; falls back to cache offline.
-const CACHE = 'intervals-v4';
+const CACHE = 'intervals-v5';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
+  './fonts/barlow-condensed-600.woff2', './fonts/barlow-condensed-700.woff2'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));

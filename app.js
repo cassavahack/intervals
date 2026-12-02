@@ -3,27 +3,24 @@
 /* ───────────────────────── Config ───────────────────────── */
 
 const TYPES = {
-  go:    { word: 'GO',    say: 'Go',    color: '#30D158', ink: '#03210E' },
-  light: { word: 'LIGHT', say: 'Light', color: '#FF9F0A', ink: '#2B1700' },
-  rest:  { word: 'REST',  say: 'Rest',  color: '#FF453A', ink: '#FFFFFF' },
+  go:    { word: 'GO',    say: 'Go' },
+  light: { word: 'LIGHT', say: 'Light' },
+  rest:  { word: 'REST',  say: 'Rest' },
 };
-const PREP = { word: 'READY', say: 'Get ready', color: '#1C1C1E', ink: '#FFFFFF' };
-const BUILD = 5;
+const PREP = { word: 'READY', say: 'Get ready' };
 const TYPE_ORDER = ['go', 'light', 'rest'];
 const DEFAULT_DUR = { go: 20, light: 20, rest: 60 };
-const RING_C = 2 * Math.PI * 92;
 
 const ICON = {
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
-  check: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.5"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path class="fill" d="M8 5.5v13l11-6.5z"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 5.5h3v13H7zM14 5.5h3v13h-3z"/></svg>',
-  prev: '<svg viewBox="0 0 24 24"><path class="fill" d="M19 6.5v11L10 12z"/><path d="M6 6.5v11" style="stroke-width:2.6"/></svg>',
-  next: '<svg viewBox="0 0 24 24"><path class="fill" d="M5 6.5v11l9-5.5z"/><path d="M18 6.5v11" style="stroke-width:2.6"/></svg>',
+  prev: '<svg viewBox="0 0 24 24"><path class="fill" d="M19 6.5v11L10 12z"/><path class="fill" d="M5 6.5h2.6v11H5z"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path class="fill" d="M5 6.5v11l9-5.5z"/><path class="fill" d="M16.4 6.5H19v11h-2.6z"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
-  more: '<svg viewBox="0 0 24 24"><circle class="fill" cx="5.5" cy="12" r="1"/><circle class="fill" cx="12" cy="12" r="1"/><circle class="fill" cx="18.5" cy="12" r="1"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle class="fill" cx="5" cy="12" r="1.7"/><circle class="fill" cx="12" cy="12" r="1.7"/><circle class="fill" cx="19" cy="12" r="1.7"/></svg>',
   sliders: '<svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg>',
 };
 
@@ -50,11 +47,11 @@ const group = (reps, items) => ({ id: uid(), kind: 'group', reps, items });
 
 function seed() {
   return [
-    { id: uid(), name: 'Intervals 15 / 15', skipLastRest: true,
+    { id: uid(), name: '15 / 15', skipLastRest: true,
       items: [group(4, [block('go', 15), block('light', 15), block('rest', 120)])] },
     { id: uid(), name: 'Tabata', skipLastRest: true,
       items: [group(8, [block('go', 20, 'All out'), block('rest', 10)])] },
-    { id: uid(), name: 'Sets & Rounds', skipLastRest: true,
+    { id: uid(), name: '30 / 30 sets', skipLastRest: true,
       items: [block('light', 60, 'Warm up'),
         group(3, [group(4, [block('go', 30), block('light', 30)]), block('rest', 90)]),
         block('light', 60, 'Cool down')] },
@@ -104,11 +101,19 @@ const cloneNode = n => n.kind === 'group'
   ? { ...n, id: uid(), items: n.items.map(cloneNode) }
   : { ...n, id: uid() };
 
-function timelineHTML(steps, cls = '') {
-  if (!steps.length) return `<div class="timeline empty ${cls}"></div>`;
-  return `<div class="timeline ${cls}">${steps.map(s =>
-    `<i style="flex:${s.dur};background:${TYPES[s.type].color}"></i>`).join('')}</div>`;
+// Width is time, height is effort: Go full, Light lower, Rest lowest.
+function profileHTML(steps, cls = '') {
+  const gap = steps.length > 120 ? ' dense' : steps.length > 48 ? ' tight' : '';
+  return `<div class="profile ${cls}${gap}">${steps.map(s =>
+    `<i class="t-${s.type}" style="flex:${s.dur}"></i>`).join('')}</div>`;
 }
+function legendHTML(steps) {
+  return `<div class="legend">${TYPE_ORDER.map(t => {
+    const sum = steps.filter(x => x.type === t).reduce((a, x) => a + x.dur, 0);
+    return sum ? `<span class="t-${t}"><i></i>${TYPES[t].say}<b class="num">${fmt(sum)}</b></span>` : '';
+  }).join('')}</div>`;
+}
+const countText = n => `${n} interval${n === 1 ? '' : 's'}`;
 
 /* ───────────────────────── Screen wake lock ───────────────────────── */
 
@@ -196,12 +201,12 @@ function renderList() {
   app.className = 'view-list';
   app.innerHTML = `
     <header class="bar">
+      <h1 class="title">Intervals</h1>
       <div class="bar-actions">
         <button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.sliders}</button>
         <button class="icon-btn" data-act="new" aria-label="New workout">${ICON.plus}</button>
       </div>
     </header>
-    <h1 class="large-title">Intervals</h1>
     <section class="cards">
       ${workouts.length ? workouts.map(w => {
         const st = stepsFor(w);
@@ -209,14 +214,14 @@ function renderList() {
         <article class="card" data-id="${w.id}">
           <button class="card-main" data-act="edit">
             <span class="card-title">${esc(w.name || 'Untitled')}</span>
-            <span class="card-meta">${fmt(total(st))} · ${st.length} interval${st.length === 1 ? '' : 's'}</span>
+            <span class="card-meta">${countText(st.length)}</span>
+            <span class="card-dur num">${fmt(total(st))}</span>
           </button>
           <button class="play" data-act="play" aria-label="Start ${esc(w.name)}" ${st.length ? '' : 'disabled'}>${ICON.play}</button>
-          <button class="card-tl" data-act="edit" aria-label="Edit">${timelineHTML(st)}</button>
+          <button class="card-tl" data-act="edit" aria-label="Edit">${profileHTML(st)}</button>
         </article>`;
-      }).join('') : `<div class="empty-state">No workouts yet.<br>Tap <b>+</b> to build one.</div>`}
-    </section>
-    ${workouts.length ? '<p class="hint">Hold a workout for more options. Hold and drag to reorder.</p>' : ''}`;
+      }).join('') : `<div class="empty-state">No workouts yet. Add one with the plus button.</div>`}
+    </section>`;
   flash();
 }
 
@@ -232,24 +237,20 @@ function renderEdit() {
       <button class="nav-back" data-act="back">${ICON.chev}Workouts</button>
       <div class="bar-actions">
         <button class="icon-btn" data-act="workout-menu" aria-label="Workout options">${ICON.more}</button>
-        <button class="pill-btn" data-act="play-cur" ${st.length ? '' : 'disabled'}>${ICON.play}Start</button>
+        <button class="start-btn" data-act="play-cur" ${st.length ? '' : 'disabled'}>${ICON.play}Start</button>
       </div>
     </header>
     <input class="name-input" id="name" value="${esc(w.name)}" placeholder="Workout name" maxlength="40" enterkeyhint="done" autocomplete="off">
     <div class="summary">
-      <div class="summary-row"><span class="big">${fmt(total(st))}</span><span>${st.length} interval${st.length === 1 ? '' : 's'}</span></div>
-      ${timelineHTML(st, 'lg')}
-      <div class="legend">${TYPE_ORDER.map(t => {
-        const s = st.filter(x => x.type === t).reduce((a, x) => a + x.dur, 0);
-        return s ? `<span><i style="background:${TYPES[t].color}"></i>${TYPES[t].say} ${fmt(s)}</span>` : '';
-      }).join('')}</div>
+      <div class="summary-row"><span class="summary-total num">${fmt(total(st))}</span><span>${countText(st.length)}</span></div>
+      ${profileHTML(st, 'lg')}
+      ${legendHTML(st)}
     </div>
-    <section class="tree">${itemsHTML(w.items) || '<div class="group-empty">Add your first block below</div>'}</section>
-    ${w.items.length ? '<p class="hint">Hold and drag to move. Swipe left to delete, right to duplicate.<br>Tap a color bar to change Go, Light or Rest.</p>' : ''}
+    <section class="tree">${itemsHTML(w.items) || '<div class="group-empty">Nothing here yet. Add a block below.</div>'}</section>
     <div class="addbar">
       ${ui.targetId ? `<button class="addbar-target" data-act="clear-target">Adding to Repeat ${tgt.reps}×${ICON.x}</button>` : ''}
       <div class="add-row">
-        ${TYPE_ORDER.map(t => `<button data-act="add" data-type="${t}" style="--c:${TYPES[t].color}"><span class="plus">+</span>${TYPES[t].say}</button>`).join('')}
+        ${TYPE_ORDER.map(t => `<button data-act="add" data-type="${t}" class="t-${t}"><span class="plus">+</span>${TYPES[t].say}</button>`).join('')}
         <button data-act="add-group"><span class="plus">+</span>Repeat</button>
       </div>
     </div>`;
@@ -270,19 +271,15 @@ const itemsHTML = items => items.map(n => n.kind === 'group' ? groupHTML(n) : bl
 function blockHTML(n) {
   const t = TYPES[n.type];
   return `
-    <div class="row" data-id="${n.id}" style="--c:${t.color}">
+    <div class="row t-${n.type}" data-id="${n.id}">
       <button class="swatch-btn" data-act="cycle-type" aria-label="Change type, now ${t.say}"><i class="swatch"></i></button>
       <button class="row-main" data-act="edit-block">
         <span class="row-text">
           <span class="row-word">${t.say}</span>
           ${n.label ? `<span class="row-label">${esc(n.label)}</span>` : ''}
         </span>
+        <span class="row-dur num">${fmt(n.dur)}</span>
       </button>
-      <button class="row-dur" data-act="edit-block">${fmt(n.dur)}</button>
-      <div class="stepper">
-        <button data-hold="-1" aria-label="1 second less">${ICON.minus}</button>
-        <button data-hold="1" aria-label="1 second more">${ICON.plus}</button>
-      </div>
       <button class="more" data-act="node-menu" aria-label="More">${ICON.more}</button>
     </div>`;
 }
@@ -295,15 +292,15 @@ function groupHTML(g) {
           <span class="row-word">Repeat</span>
           <span class="row-label">${fmt(one * g.reps)} total</span>
         </span>
-        <span class="reps">${g.reps}×</span>
         <div class="stepper">
           <button data-act="reps-dec" aria-label="Fewer rounds">${ICON.minus}</button>
+          <span class="reps num">${g.reps}×</span>
           <button data-act="reps-inc" aria-label="More rounds">${ICON.plus}</button>
         </div>
         <button class="more" data-act="node-menu" aria-label="More">${ICON.more}</button>
       </div>
       <div class="group-body">
-        ${itemsHTML(g.items) || '<div class="group-empty">No blocks yet. Add them below.</div>'}
+        ${itemsHTML(g.items) || '<div class="group-empty">Empty. Add blocks below.</div>'}
       </div>
     </div>`;
 }
@@ -420,26 +417,6 @@ app.addEventListener('click', e => {
   const id = b.closest('[data-id]')?.dataset.id;
   actions[b.dataset.act]?.(id, b, e);
 });
-
-// −1 / +1 second on each block row. Hold to repeat, speeding up the longer you hold.
-let hold = null;
-app.addEventListener('pointerdown', e => {
-  const b = e.target.closest('[data-hold]');
-  if (!b) return;
-  e.preventDefault();
-  const n = findNode(curW().items, b.closest('[data-id]').dataset.id)?.node;
-  if (!n) return;
-  const d = Number(b.dataset.hold);
-  const durEl = b.closest('.row').querySelector('.row-dur');
-  const step = () => { n.dur = clamp(n.dur + d, 1, 5999); durEl.textContent = fmt(n.dur); };
-  step();
-  let count = 0;
-  const loop = () => { step(); count++; hold.t = setTimeout(loop, count > 25 ? 35 : count > 10 ? 70 : 120); };
-  hold = { t: setTimeout(loop, 400) };
-});
-const endHold = () => { if (!hold) return; clearTimeout(hold.t); hold = null; commit(); };
-window.addEventListener('pointerup', endHold);
-window.addEventListener('pointercancel', endHold);
 
 app.addEventListener('input', e => {
   if (e.target.id === 'name') { curW().name = e.target.value; saveWorkouts(); }
@@ -650,9 +627,8 @@ function openBlockSheet(id) {
   const n = findNode(curW().items, id)?.node;
   if (!n) return;
   openSheet(`
-    <div class="sheet-grab"></div>
     <div class="seg">${TYPE_ORDER.map(t =>
-      `<button data-sact="type" data-type="${t}" style="--c:${TYPES[t].color};--ink:${TYPES[t].ink}">${TYPES[t].say}</button>`).join('')}</div>
+      `<button data-sact="type" data-type="${t}" class="t-${t}">${TYPES[t].say}</button>`).join('')}</div>
     <div class="wheels">
       ${wheelHTML('wh-min', 99)}<span class="wu">min</span>
       ${wheelHTML('wh-sec', 59)}<span class="wu">sec</span>
@@ -698,17 +674,20 @@ function openNodeMenu(id) {
   const { node, arr, index, parent } = f;
   const prevIsGroup = index > 0 && arr[index - 1].kind === 'group';
   const opts = [
-    node.kind === 'group' ? ['ungroup', 'Remove Repeat, Keep Blocks', true] : ['wrap', 'Repeat This Block', true],
-    ['up', 'Move Up', index > 0],
-    ['down', 'Move Down', index < arr.length - 1],
-    ['into', 'Move Into Repeat Above', prevIsGroup],
-    ['out', 'Move Out of Repeat', !!parent],
+    node.kind === 'group' ? ['ungroup', 'Remove repeat, keep blocks', true] : ['wrap', 'Repeat this block', true],
+    ['up', 'Move up', index > 0],
+    ['down', 'Move down', index < arr.length - 1],
+    ['into', 'Move into repeat above', prevIsGroup],
+    ['out', 'Move out of repeat', !!parent],
+    ['dup', 'Duplicate', true],
+    ['del', 'Delete', true],
   ].filter(o => o[2]);
   openSheet(`
-    <div class="sheet-grab"></div>
-    <div class="action-list">${opts.map(o => `<button data-sact="${o[0]}">${o[1]}</button>`).join('')}</div>
+    <div class="action-list">${opts.map(o => `<button data-sact="${o[0]}"${o[0] === 'del' ? ' class="danger"' : ''}>${o[1]}</button>`).join('')}</div>
     <button class="sheet-cancel" data-sact="close">Cancel</button>`,
     act => {
+      if (act === 'dup') { closeSheet(); return duplicateNode(id); }
+      if (act === 'del') { closeSheet(); return deleteNode(id); }
       switch (act) {
         case 'up': arr.splice(index - 1, 0, arr.splice(index, 1)[0]); break;
         case 'down': arr.splice(index + 1, 0, arr.splice(index, 1)[0]); break;
@@ -729,14 +708,13 @@ function openNodeMenu(id) {
 function openWorkoutMenu() {
   const w = curW();
   openSheet(`
-    <div class="sheet-grab"></div>
     <div class="set-group">
       <label class="set-row"><span>Skip the rest at the very end</span>
         <input type="checkbox" class="switch" data-sact="skip" ${w.skipLastRest ? 'checked' : ''}></label>
     </div>
     <div class="action-list spaced">
-      <button data-sact="dup">Duplicate Workout</button>
-      <button data-sact="del" class="red">Delete Workout</button>
+      <button data-sact="dup">Duplicate workout</button>
+      <button data-sact="del" class="danger">Delete workout</button>
     </div>
     <button class="sheet-done" data-sact="close">Done</button>`,
     (act, b) => {
@@ -748,11 +726,10 @@ function openWorkoutMenu() {
 
 function openCardMenu(id) {
   openSheet(`
-    <div class="sheet-grab"></div>
     <div class="action-list">
       <button data-sact="rename">Rename</button>
       <button data-sact="dup">Duplicate</button>
-      <button data-sact="del" class="red">Delete</button>
+      <button data-sact="del" class="danger">Delete</button>
     </div>
     <button class="sheet-cancel" data-sact="close">Cancel</button>`,
     act => {
@@ -765,7 +742,6 @@ function openCardMenu(id) {
 
 function openSettings() {
   openSheet(`
-    <div class="sheet-grab"></div>
     <h2>Settings</h2>
     <div class="set-group">
     <div class="set-row"><span>Get-ready countdown</span>
@@ -773,8 +749,8 @@ function openSettings() {
         `<button data-sact="prep" data-s="${s}" class="${settings.prep === s ? 'on' : ''}">${s ? s + 's' : 'Off'}</button>`).join('')}</div></div>
     <label class="set-row"><span>Beeps</span><input type="checkbox" class="switch" data-sact="sound" ${settings.sound ? 'checked' : ''}></label>
     <label class="set-row"><span>Voice callouts</span><input type="checkbox" class="switch" data-sact="voice" ${settings.voice ? 'checked' : ''}></label>
-    <div class="set-row"><span>Screen</span><span class="muted wake-status">${wakeStatusText()}</span></div>
-    <div class="set-row"><span>Version</span><span class="muted">Build ${BUILD}</span></div>
+    ${wakeState === 'insecure' || wakeState === 'unsupported'
+      ? `<div class="set-row"><span>Screen</span><span class="muted wake-status">${wakeStatusText()}</span></div>` : ''}
     </div>
     <button class="sheet-done" data-sact="close">Done</button>`,
     (act, b) => {
@@ -809,43 +785,36 @@ function startWorkout(w) {
   run.raf = requestAnimationFrame(tick);
 }
 
+// Every node inside #run exists twice (once per layer), so updates go through this.
+const runEach = (sel, fn) => document.querySelectorAll('#run ' + sel).forEach(fn);
+
 function buildRunDOM() {
   $('#run')?.remove();
   const el = document.createElement('div');
   el.id = 'run';
-  el.innerHTML = `
+  const prof = profileHTML(run.steps.filter(s => s.type !== 'prep'));
+  const layer = `
     <div class="run-top">
-      <button class="run-icon" data-ract="close" aria-label="End workout">${ICON.x}</button>
-      <div class="run-round" id="r-round"></div>
-      <div class="run-total" id="r-total"></div>
+      <button class="run-close" data-ract="close" aria-label="End workout">${ICON.x}</button>
+      <div class="run-round"></div>
+      <div class="run-total num"></div>
     </div>
     <div class="run-center">
-      <div class="run-word" id="r-word"></div>
-      <div class="ring-wrap">
-        <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
-          <circle class="ring-track" cx="100" cy="100" r="92"/>
-          <circle class="ring-bar" id="r-bar" cx="100" cy="100" r="92"/>
-        </svg>
-        <div class="ring-inner">
-          <div class="run-num" id="r-num"></div>
-          <div class="run-label" id="r-label"></div>
-        </div>
-      </div>
+      <div class="run-word"></div>
+      <div class="run-num"></div>
+      <div class="run-label"></div>
     </div>
     <div class="run-bottom">
-      <div class="run-next" id="r-next"></div>
-      <div class="run-progress">
-        ${timelineHTML(run.steps.filter(s => s.type !== 'prep'))}
-        <div class="run-shade" id="r-shade"></div>
-        <div class="run-marker" id="r-marker"></div>
-      </div>
+      <div class="run-next"></div>
+      <div class="run-progress">${prof}<div class="run-elapsed">${prof}</div></div>
       <div class="run-controls">
-        <button class="run-icon lg" data-ract="prev" aria-label="Previous">${ICON.prev}</button>
-        <button class="run-play" data-ract="toggle" id="r-toggle" aria-label="Pause">${ICON.pause}</button>
-        <button class="run-icon lg" data-ract="next" aria-label="Skip">${ICON.next}</button>
+        <button class="run-step" data-ract="prev" aria-label="Previous">${ICON.prev}</button>
+        <button class="run-play" data-ract="toggle" aria-label="Pause">${ICON.pause}</button>
+        <button class="run-step" data-ract="next" aria-label="Skip">${ICON.next}</button>
       </div>
-    </div>
-    <div class="run-paused">PAUSED</div>`;
+    </div>`;
+  // The colour layer sits on top and is clipped away from the top as the interval runs down.
+  el.innerHTML = `<div class="run-layer under" aria-hidden="true">${layer}</div><div class="run-layer over">${layer}</div>`;
   document.body.appendChild(el);
   document.body.classList.add('running');
 
@@ -885,8 +854,8 @@ function runAct(act, b) {
       break;
     case 'close':
       if (b.classList.contains('arm')) return endRun();
-      b.classList.add('arm'); b.textContent = 'End';
-      setTimeout(() => { if (b.isConnected) { b.classList.remove('arm'); b.innerHTML = ICON.x; } }, 2500);
+      runEach('.run-close', x => { x.classList.add('arm'); x.textContent = 'End'; });
+      setTimeout(() => runEach('.run-close', x => { x.classList.remove('arm'); x.innerHTML = ICON.x; }), 2500);
       break;
     case 'close-now': endRun(); break;
     case 'again': { const w = run.w; endRun(); startWorkout(w); break; }
@@ -904,12 +873,17 @@ function jumpTo(i, now) {
 function setPaused(p) {
   run.paused = p;
   if (!p) run.endAt = performance.now() + run.remain;
-  const el = $('#run');
-  el.classList.toggle('paused', p);
-  const t = $('#r-toggle');
-  t.innerHTML = p ? ICON.play : ICON.pause;
-  t.setAttribute('aria-label', p ? 'Resume' : 'Pause');
+  $('#run').classList.toggle('paused', p);
+  runEach('.run-play', t => {
+    t.innerHTML = p ? ICON.play : ICON.pause;
+    t.setAttribute('aria-label', p ? 'Resume' : 'Pause');
+  });
+  syncLabel();
   if (p && 'speechSynthesis' in window) speechSynthesis.cancel();
+}
+function syncLabel() {
+  const text = run.paused ? 'Paused' : run.steps[run.idx].label || '';
+  runEach('.run-label', l => { l.textContent = text; });
 }
 
 function roundText(path) {
@@ -917,23 +891,22 @@ function roundText(path) {
   if (!levels.length) return '';
   if (levels.length === 1) return `Round ${levels[0].i} of ${levels[0].n}`;
   const names = ['Round', 'Set', 'Rep'];
-  return levels.map((p, k) => `${names[k] || ''} ${p.i}/${p.n}`.trim()).join('  ·  ');
+  return levels.map((p, k) => `${names[k] || ''} ${p.i}/${p.n}`.trim()).join('    ');
 }
 
 function enterStep() {
   const s = run.steps[run.idx];
   const t = s.type === 'prep' ? PREP : TYPES[s.type];
-  const el = $('#run');
-  el.style.setProperty('--rb', t.color);
-  el.style.setProperty('--ink', t.ink);
-  document.querySelector('meta[name=theme-color]').content = t.color;
-  $('#r-word').textContent = t.word;
-  $('#r-label').textContent = s.label || '';
-  $('#r-round').textContent = roundText(s.path);
+  $('#run').style.setProperty('--rb', `var(--${s.type})`);
+  const round = roundText(s.path);
   const nx = run.steps[run.idx + 1];
-  $('#r-next').innerHTML = nx
-    ? `<span class="cap">Next</span><span class="nx"><i style="background:${TYPES[nx.type].color}"></i>${esc(nx.label || TYPES[nx.type].say)}<span class="nx-dur">${fmtShort(nx.dur)}</span></span>`
-    : `<span class="cap">Next</span><span class="nx">Finish</span>`;
+  const next = nx
+    ? `<span class="cap">Next</span><span class="nx-name">${esc(nx.label || TYPES[nx.type].say)}</span><span class="nx-dur num">${fmtShort(nx.dur)}</span>`
+    : `<span class="cap">Next</span><span class="nx-name">Finish</span>`;
+  runEach('.run-word', e => { e.textContent = t.word; });
+  runEach('.run-round', e => { e.textContent = round; });
+  runEach('.run-next', e => { e.innerHTML = next; });
+  syncLabel();
   run.lastSec = null;
   if (!run.paused) {
     CUE[s.type]();
@@ -967,44 +940,44 @@ function draw() {
   const s = run.steps[run.idx];
   const durMs = s.dur * 1000;
   const frac = clamp(run.remain / durMs, 0, 1);
-  $('#r-bar').style.strokeDashoffset = RING_C * (1 - frac);
+  $('#run .over').style.clipPath = `inset(${((1 - frac) * 100).toFixed(3)}% 0 0 0)`;
 
   const sec = Math.ceil(run.remain / 1000);
   if (sec !== run.lastSec) {
     if (!run.paused && run.lastSec !== null && sec >= 1 && sec <= 3 && s.dur > 3) CUE.count();
     run.lastSec = sec;
-    const num = $('#r-num');
-    num.textContent = sec >= 60 ? fmt(sec) : sec;
-    num.classList.toggle('long', sec >= 60);
+    const text = sec >= 60 ? fmt(sec) : String(sec);
+    const size = text.length > 5 ? ' l3' : text.length > 4 ? ' l2' : text.length > 2 ? ' l1' : '';
+    runEach('.run-num', n => { n.textContent = text; n.className = 'run-num' + size; });
   }
 
   const done = run.offsets[run.idx] + (s.type === 'prep' ? 0 : (durMs - run.remain) / 1000);
-  $('#r-total').textContent = fmt(Math.ceil(run.workTotal - done));
-  const pct = run.workTotal ? (done / run.workTotal) * 100 : 0;
-  $('#r-marker').style.left = pct + '%';
-  $('#r-shade').style.width = pct + '%';
+  const left = fmt(Math.ceil(run.workTotal - done));
+  if (left !== run.lastLeft) { run.lastLeft = left; runEach('.run-total', e => { e.textContent = left; }); }
+  const pct = run.workTotal ? clamp(done / run.workTotal, 0, 1) * 100 : 0;
+  runEach('.run-elapsed', e => { e.style.clipPath = `inset(0 ${(100 - pct).toFixed(3)}% 0 0)`; });
 }
 
 function finish() {
   run.done = true;
   cancelAnimationFrame(run.raf);
   const el = $('#run');
-  el.classList.remove('paused');
-  el.style.setProperty('--rb', TYPES.go.color);
-  el.style.setProperty('--ink', TYPES.go.ink);
-  document.querySelector('meta[name=theme-color]').content = TYPES.go.color;
+  const steps = run.steps.filter(s => s.type !== 'prep');
+  el.className = 'finished';
   el.innerHTML = `
     <div class="done">
-      <div class="done-check">${ICON.check}</div>
-      <div class="done-word">Done</div>
-      <div class="done-sub">${esc(run.w.name)} · ${fmt(run.workTotal)}</div>
+      <div class="done-cap">Done</div>
+      <div class="done-name">${esc(run.w.name || 'Untitled')}</div>
+      <div class="done-total num${run.workTotal >= 3600 ? ' long' : ''}">${fmt(run.workTotal)}</div>
+      ${profileHTML(steps, 'xl')}
+      ${legendHTML(steps)}
       <div class="done-actions">
-        <button class="btn-ink" data-ract="again">Again</button>
-        <button class="btn-soft" data-ract="close-now">Close</button>
+        <button class="btn-primary" data-ract="again">Again</button>
+        <button class="btn-quiet" data-ract="close-now">Close</button>
       </div>
     </div>`;
   CUE.done();
-  say('Workout complete. Nice work.');
+  say('Workout complete.');
 }
 
 function endRun() {
@@ -1014,7 +987,6 @@ function endRun() {
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   $('#run')?.remove();
   document.body.classList.remove('running');
-  document.querySelector('meta[name=theme-color]').content = '#000000';
   render();
 }
 
