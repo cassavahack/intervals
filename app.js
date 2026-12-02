@@ -8,7 +8,7 @@ const TYPES = {
   rest:  { word: 'REST',  say: 'Rest',  color: '#FF453A', ink: '#FFFFFF' },
 };
 const PREP = { word: 'READY', say: 'Get ready', color: '#1C1C1E', ink: '#FFFFFF' };
-const BUILD = 4;
+const BUILD = 5;
 const TYPE_ORDER = ['go', 'light', 'rest'];
 const DEFAULT_DUR = { go: 20, light: 20, rest: 60 };
 const RING_C = 2 * Math.PI * 92;
@@ -130,15 +130,15 @@ async function requestWake() {
 }
 function wakeStatusText() {
   return {
-    on: '<span class="dot on"></span>Screen stays on',
-    off: '<span class="dot"></span>Tap anywhere to keep screen on',
-    blocked: '<span class="dot"></span>Tap anywhere to keep screen on',
-    insecure: '<span class="dot warn"></span>Open over HTTPS to keep screen on',
-    unsupported: '<span class="dot warn"></span>Keep-screen-on not supported here',
+    on: 'Screen stays on',
+    off: 'Tap anywhere to keep screen on',
+    blocked: 'Tap anywhere to keep screen on',
+    insecure: 'Open over HTTPS to keep screen on',
+    unsupported: 'Keep-screen-on not supported here',
   }[wakeState];
 }
 function updateWakeUI() {
-  document.querySelectorAll('.wake-status').forEach(el => { el.innerHTML = wakeStatusText(); });
+  document.querySelectorAll('.wake-status').forEach(el => { el.textContent = wakeStatusText(); });
 }
 document.addEventListener('visibilitychange', requestWake);
 document.addEventListener('pointerdown', requestWake, { passive: true });
@@ -216,8 +216,7 @@ function renderList() {
         </article>`;
       }).join('') : `<div class="empty-state">No workouts yet.<br>Tap <b>+</b> to build one.</div>`}
     </section>
-    ${workouts.length ? '<p class="hint">Hold a workout for more options. Hold and drag to reorder.</p>' : ''}
-    <footer class="foot wake-status">${wakeStatusText()}</footer>`;
+    ${workouts.length ? '<p class="hint">Hold a workout for more options. Hold and drag to reorder.</p>' : ''}`;
   flash();
 }
 
@@ -247,7 +246,6 @@ function renderEdit() {
     </div>
     <section class="tree">${itemsHTML(w.items) || '<div class="group-empty">Add your first block below</div>'}</section>
     ${w.items.length ? '<p class="hint">Hold and drag to move. Swipe left to delete, right to duplicate.<br>Tap a color bar to change Go, Light or Rest.</p>' : ''}
-    <footer class="foot wake-status">${wakeStatusText()}</footer>
     <div class="addbar">
       ${ui.targetId ? `<button class="addbar-target" data-act="clear-target">Adding to Repeat ${tgt.reps}×${ICON.x}</button>` : ''}
       <div class="add-row">

@@ -69,10 +69,6 @@ svg .fill { fill: currentColor; stroke: currentColor; stroke-width: 1.6; }
 .play svg { width: 17px; height: 17px; margin-left: 2px; }
 .empty-state { text-align: center; color: var(--text2); padding: 96px 0; line-height: 1.5; }
 .empty-state b { color: var(--text); font-weight: 600; }
-.foot { color: var(--text3); font-size: 13px; margin-top: 36px; display: flex; align-items: center; justify-content: center; gap: 7px; }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text3); display: inline-block; flex: none; }
-.dot.on { background: var(--green); }
-.dot.warn { background: #FF9F0A; }
 
 /* ── Timeline ── */
 .timeline { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; width: 100%; }
@@ -193,7 +189,7 @@ input.switch:checked::after { transform: translateX(20px); }
   content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--sep); transform: scaleY(.5);
 }
 .set-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 16px; gap: 12px; position: relative; }
-.set-row .wake-status { display: flex; align-items: center; gap: 7px; font-size: 15px; text-align: right; }
+.set-row .wake-status { font-size: 15px; text-align: right; }
 
 /* ── Timer ── */
 #run {
@@ -319,4 +315,3 @@ body.dragging { cursor: grabbing; }
 .action-list.spaced { margin-top: 12px; }
 
 .hint { color: var(--text3); font-size: 13px; line-height: 1.5; text-align: center; margin: 22px 12px 0; }
-.hint + .foot { margin-top: 14px; }
