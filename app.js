@@ -680,30 +680,69 @@ function dragLoop() {
 function updateDrag(g) {
   if (g.card) return updateCardDrag(g);
   g.ghost.style.transform = `translateY(${g.y - g.offY}px) scale(1.02)`;
-  const slots = dropSlots(g);
-  g.slot = slots.reduce((a, s) => (!a || Math.abs(s.y - g.y) < Math.abs(a.y - g.y) ? s : a), null);
-  if (g.slot && g.moved) {
-    Object.assign(g.line.style, { display: 'block', top: g.slot.y - 1.5 + 'px', left: g.slot.left + 14 + 'px', width: g.slot.width - 28 + 'px' });
+  const slot = pickSlot(dropGaps(g), g.y, g.slot);
+  if (g.slot && slot && slot.pid !== g.slot.pid && g.moved) buzz(5);
+  g.slot = slot;
+  // The repeat that would receive the item lights its rail, so the depth is never a guess.
+  const into = g.moved && slot?.pid ? app.querySelector(`.group[data-id="${slot.pid}"]`) : null;
+  if (into !== g.into) {
+    g.into?.classList.remove('drop-into');
+    into?.classList.add('drop-into');
+    g.into = into;
+  }
+  if (slot && g.moved) {
+    Object.assign(g.line.style, { display: 'block', top: slot.y - 1 + 'px', left: slot.left + 'px', width: slot.width + 'px' });
   } else g.line.style.display = 'none';
 }
 
-// Every place the dragged item could land: before each sibling and at the end of each container.
-function dropSlots(g) {
-  const conts = [[app.querySelector('.tree'), null],
-    ...[...app.querySelectorAll('.group-body')].filter(b => !g.el.contains(b)).map(b => [b, b.parentElement.dataset.id])];
-  const slots = [];
-  for (const [c, pid] of conts) {
-    if (!c) continue;
+/* Where a dragged item can land.
+   Rows touch, so every gap between two rows is one line on screen. Most gaps mean one thing.
+   The gap under the last row of a repeat means several: still inside that repeat, or just after
+   it, once for every repeat that ends on that line. Such a gap carries one candidate per level,
+   innermost first, and the finger's side of the line picks between them (see pickSlot). */
+function dropGaps(g) {
+  const gaps = [];
+  let ends = null; // repeats that have just closed, waiting for the slot that follows them
+  const put = (y, slot) => { gaps.push({ y, cands: ends ? [...ends, slot] : [slot] }); ends = null; };
+  const walk = (c, pid) => {
     const cr = c.getBoundingClientRect();
+    const left = c.firstElementChild.getBoundingClientRect().left;
+    const slot = index => ({ pid, index, left, width: cr.right - left });
     const kids = [...c.children].filter(k => k.dataset.id);
-    const add = (index, y) => slots.push({ pid, index, y, left: cr.left, width: cr.width });
-    if (!kids.length) { add(0, cr.top + cr.height / 2); continue; }
-    const rs = kids.map(k => k.getBoundingClientRect());
-    const pad = pid ? 0 : 5;
-    kids.forEach((k, i) => add(i, i ? (rs[i - 1].bottom + rs[i].top) / 2 : rs[0].top - pad));
-    add(kids.length, rs[rs.length - 1].bottom + pad);
+    kids.forEach((k, i) => {
+      put(k.getBoundingClientRect().top, slot(i));
+      // Nothing can be dropped inside the item being dragged.
+      if (k !== g.el && k.classList.contains('group')) walk(k.lastElementChild, k.dataset.id);
+    });
+    const end = slot(kids.length);
+    // An empty repeat is also entered from just under its header.
+    if (pid && !kids.length) put(cr.top, end);
+    if (pid) ends = [...(ends || []), end];
+    else put(cr.bottom, end);
+  };
+  const tree = app.querySelector('.tree');
+  if (tree?.firstElementChild) walk(tree, null);
+  return gaps;
+}
+
+// The nearest gap wins. Where it has several levels, above the line is inside the repeat and
+// below it is outside, so overshooting the end of a repeat always lands outside it. Levels in
+// between (a repeat that ends its parent) take a band around the line itself.
+const STICK = 4; // px the finger must travel past a level boundary before the level changes
+function pickSlot(gaps, y, prev) {
+  let gap = null;
+  for (const p of gaps) if (!gap || Math.abs(p.y - y) < Math.abs(gap.y - y)) gap = p;
+  if (!gap) return null;
+  const c = gap.cands, n = c.length, band = Math.min(20, 5 * (n - 1));
+  const at = d => n === 1 ? 0 : n === 2 ? (d < 0 ? 0 : 1)
+    : d < -band ? 0 : d >= band ? n - 1 : 1 + Math.min(n - 3, Math.floor((d + band) / (2 * band) * (n - 2)));
+  const d = y - gap.y;
+  let i = at(d);
+  if (prev && n > 1) {
+    const same = s => s.pid === prev.pid && s.index === prev.index;
+    if (!same(c[i])) for (const k of [at(d - STICK), at(d + STICK)]) if (same(c[k])) i = k;
   }
-  return slots;
+  return { ...c[i], y: gap.y };
 }
 
 function finishDrag(g, ok) {
@@ -711,6 +750,7 @@ function finishDrag(g, ok) {
   document.body.classList.remove('dragging');
   if (g.card) return finishCardDrag(g, ok);
   g.ghost.remove(); g.line.remove();
+  g.into?.classList.remove('drop-into');
   g.el.classList.remove('drag-src');
   if (!ok || !g.moved) return;
   const s = g.slot;
@@ -718,7 +758,10 @@ function finishDrag(g, ok) {
   let to = s.index;
   const items = curW().items;
   const f = findNode(items, g.id);
-  const dest = s.pid ? findNode(items, s.pid).node.items : items;
+  const dest = s.pid ? findNode(items, s.pid)?.node.items : items;
+  if (!f || !dest) return;
+  // Dropped back where it was: nothing to save or redraw.
+  if (f.arr === dest && (to === f.index || to === f.index + 1)) return;
   f.arr.splice(f.index, 1);
   if (f.arr === dest && f.index < to) to--;
   dest.splice(to, 0, f.node);

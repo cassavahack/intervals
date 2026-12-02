@@ -131,7 +131,9 @@ svg .fill { fill: currentColor; stroke: none; }
 .row, .group-head { display: flex; align-items: center; min-height: 58px; border-top: 1px solid var(--rule); position: relative; touch-action: pan-y; }
 .row, .group { scroll-margin: 90px 0 170px; }
 .group-body { margin-left: 2px; padding-left: 14px; border-left: 2px solid var(--rule2); transition: border-color .2s; }
-.group.target > .group-body { border-left-color: var(--text); }
+.group.target > .group-body, .group.drop-into > .group-body { border-left-color: var(--text); }
+/* While dragging, a lit rail means one thing only: the repeat the item would land in. */
+body.dragging .group.target:not(.drop-into) > .group-body { border-left-color: var(--rule2); }
 .swatch-btn { align-self: stretch; display: flex; align-items: center; width: 26px; flex: none; }
 .swatch { width: 6px; height: 28px; background: linear-gradient(to top, var(--c) var(--h), var(--rule) 0); flex: none; }
 .row-main { flex: 1; min-width: 0; display: flex; align-items: center; align-self: stretch; text-align: left; gap: 12px; }
