@@ -194,19 +194,22 @@ const curW = () => workouts.find(w => w.id === ui.editId);
 
 function render() {
   if (ui.view === 'edit') renderEdit(); else renderList();
+  watchTitle();
 }
 function commit() { saveWorkouts(); render(); }
 
 function renderList() {
   app.className = 'view-list';
+  app.dataset.wid = '';
   app.innerHTML = `
     <header class="bar">
-      <h1 class="title">Intervals</h1>
+      <div class="bar-title">Intervals</div>
       <div class="bar-actions">
         <button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.sliders}</button>
         <button class="icon-btn" data-act="new" aria-label="New workout">${ICON.plus}</button>
       </div>
     </header>
+    <h1 class="title">Intervals</h1>
     <section class="cards">
       ${workouts.length ? workouts.map(w => {
         const st = stepsFor(w);
@@ -225,37 +228,96 @@ function renderList() {
   flash();
 }
 
+const summaryHTML = st => `
+  <div class="summary-row"><span class="summary-total num">${fmt(total(st))}</span><span>${countText(st.length)}</span></div>
+  ${profileHTML(st, 'lg')}
+  ${legendHTML(st)}`;
+const treeHTML = w => itemsHTML(w.items) || '<div class="group-empty">Nothing here yet. Add a block below.</div>';
+const groupTotal = g => `${fmt(total(flatten(g.items)) * g.reps)} total`;
+function addbarHTML() {
+  const tgt = ui.targetId ? findNode(curW().items, ui.targetId)?.node : null;
+  return `
+    ${tgt ? `<button class="addbar-target" data-act="clear-target">Adding to Repeat ${tgt.reps}×${ICON.x}</button>` : ''}
+    <div class="add-row">
+      ${TYPE_ORDER.map(t => `<button data-act="add" data-type="${t}" class="t-${t}"><span class="plus">+</span>${TYPES[t].say}</button>`).join('')}
+      <button data-act="add-group"><span class="plus">+</span>Repeat</button>
+    </div>`;
+}
+
 function renderEdit() {
   const w = curW();
-  if (!w) { ui.view = 'list'; return render(); }
+  if (!w) { ui.view = 'list'; return renderList(); }
   const tgt = ui.targetId ? findNode(w.items, ui.targetId)?.node : null;
   if (!tgt || tgt.kind !== 'group') ui.targetId = null;
+  // Same workout already on screen: swap the tree only, so the bar, the name field and its keyboard stay put.
+  if (app.className === 'view-edit' && app.dataset.wid === w.id) {
+    $('.tree', app).innerHTML = treeHTML(w);
+    refreshEdit();
+    return flash();
+  }
   const st = stepsFor(w);
   app.className = 'view-edit';
+  app.dataset.wid = w.id;
   app.innerHTML = `
     <header class="bar">
       <button class="nav-back" data-act="back">${ICON.chev}Workouts</button>
+      <div class="bar-title">${esc(w.name || 'Untitled')}</div>
       <div class="bar-actions">
         <button class="icon-btn" data-act="workout-menu" aria-label="Workout options">${ICON.more}</button>
         <button class="start-btn" data-act="play-cur" ${st.length ? '' : 'disabled'}>${ICON.play}Start</button>
       </div>
     </header>
     <input class="name-input" id="name" value="${esc(w.name)}" placeholder="Workout name" maxlength="40" enterkeyhint="done" autocomplete="off">
-    <div class="summary">
-      <div class="summary-row"><span class="summary-total num">${fmt(total(st))}</span><span>${countText(st.length)}</span></div>
-      ${profileHTML(st, 'lg')}
-      ${legendHTML(st)}
-    </div>
-    <section class="tree">${itemsHTML(w.items) || '<div class="group-empty">Nothing here yet. Add a block below.</div>'}</section>
-    <div class="addbar">
-      ${ui.targetId ? `<button class="addbar-target" data-act="clear-target">Adding to Repeat ${tgt.reps}×${ICON.x}</button>` : ''}
-      <div class="add-row">
-        ${TYPE_ORDER.map(t => `<button data-act="add" data-type="${t}" class="t-${t}"><span class="plus">+</span>${TYPES[t].say}</button>`).join('')}
-        <button data-act="add-group"><span class="plus">+</span>Repeat</button>
-      </div>
-    </div>`;
+    <div class="summary">${summaryHTML(st)}</div>
+    <section class="tree">${treeHTML(w)}</section>
+    <div class="addbar">${addbarHTML()}</div>`;
   flash();
 }
+
+// In-place sync after a small edit: totals, repeat counts, add bar. No rows are rebuilt.
+function refreshEdit() {
+  const w = curW();
+  if (!w || app.className !== 'view-edit') return;
+  const st = stepsFor(w);
+  $('.summary', app).innerHTML = summaryHTML(st);
+  $('.start-btn', app).disabled = !st.length;
+  $('.bar-title', app).textContent = w.name || 'Untitled';
+  const name = $('#name');
+  if (document.activeElement !== name && name.value !== w.name) name.value = w.name;
+  app.querySelectorAll('.group').forEach(el => {
+    const g = findNode(w.items, el.dataset.id)?.node;
+    if (!g) return;
+    el.classList.toggle('target', g.id === ui.targetId);
+    const head = el.firstElementChild;
+    $('.row-label', head).textContent = groupTotal(g);
+    $('.reps', head).textContent = `${g.reps}×`;
+  });
+  $('.addbar', app).innerHTML = addbarHTML();
+}
+function syncRow(id) {
+  const el = app.querySelector(`.row[data-id="${id}"]`);
+  const n = el && findNode(curW().items, id)?.node;
+  if (n) el.outerHTML = blockHTML(n);
+}
+function setTarget(id) {
+  ui.targetId = id;
+  refreshEdit();
+}
+
+// The large title collapses into the bar once it has scrolled underneath it.
+// A passive listener doing one comparison; it never holds up the scroll itself.
+let titleEdge = 0;
+function watchTitle() {
+  const bar = $('.bar', app), big = $('.title, .name-input', app);
+  if (!bar || !big) return;
+  titleEdge = big.offsetTop + big.offsetHeight - bar.offsetHeight;
+  syncTitle();
+}
+function syncTitle() {
+  const bar = $('.bar', app);
+  if (bar) bar.classList.toggle('scrolled', scrollY > titleEdge);
+}
+window.addEventListener('scroll', syncTitle, { passive: true });
 
 function flash() {
   if (!ui.flashId) return;
@@ -284,13 +346,12 @@ function blockHTML(n) {
     </div>`;
 }
 function groupHTML(g) {
-  const one = total(flatten(g.items));
   return `
     <div class="group ${g.id === ui.targetId ? 'target' : ''}" data-id="${g.id}">
       <div class="group-head">
         <span class="row-text">
           <span class="row-word">Repeat</span>
-          <span class="row-label">${fmt(one * g.reps)} total</span>
+          <span class="row-label">${groupTotal(g)}</span>
         </span>
         <div class="stepper">
           <button data-act="reps-dec" aria-label="Fewer rounds">${ICON.minus}</button>
@@ -358,19 +419,39 @@ function dupWorkout(id, open) {
   const w = workouts.find(x => x.id === id);
   const c = { ...w, id: uid(), name: w.name + ' copy', items: w.items.map(cloneNode) };
   workouts.splice(workouts.indexOf(w) + 1, 0, c);
-  if (open) { ui.editId = c.id; ui.targetId = null; scrollTo(0, 0); } else ui.flashId = c.id;
+  if (open) { ui.editId = c.id; ui.targetId = null; history.replaceState({ view: 'edit', id: c.id }, ''); scrollTo(0, 0); }
+  else ui.flashId = c.id;
   commit();
 }
 function delWorkout(id) {
   const w = workouts.find(x => x.id === id);
   const done = undoable(`“${w.name || 'Untitled'}” deleted`);
   workouts = workouts.filter(x => x !== w);
-  if (ui.editId === id) { ui.view = 'list'; scrollTo(0, 0); }
-  commit(); done();
+  if (ui.view === 'edit' && ui.editId === id) { saveWorkouts(); actions.back(); ui.view = 'list'; } else commit();
+  done();
 }
 function focusName() {
-  setTimeout(() => { const n = $('#name'); if (n) { n.focus(); n.select(); } }, 50);
+  setTimeout(() => { const n = $('#name'); if (n) { n.focus(); n.select(); } }, 150);
 }
+
+/* ───────────────────────── Navigation ───────────────────────── */
+
+function showEdit(id) { ui.view = 'edit'; ui.editId = id; ui.targetId = null; render(); scrollTo(0, 0); }
+function showList() { ui.view = 'list'; render(); scrollTo(0, ui.listY || 0); }
+// Slide between screens like a native push. Skipped when iOS already animated the swipe itself.
+function navigate(dir, apply, uaDidIt) {
+  if (uaDidIt || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return apply();
+  const root = document.documentElement;
+  root.dataset.nav = dir;
+  document.startViewTransition(apply).finished.catch(() => {}).finally(() => { delete root.dataset.nav; });
+}
+window.addEventListener('popstate', e => {
+  if (run) return;
+  if (sheetRoot.classList.contains('open')) closeSheet();
+  const s = e.state;
+  if (s?.view === 'edit' && workouts.some(w => w.id === s.id)) navigate('fwd', () => showEdit(s.id), e.hasUAVisualTransition);
+  else if (ui.view !== 'list' || app.className !== 'view-list') navigate('back', showList, e.hasUAVisualTransition);
+});
 
 const actions = {
   settings: () => openSettings(),
@@ -380,9 +461,14 @@ const actions = {
     workouts.unshift(w); saveWorkouts();
     actions.edit(w.id); focusName();
   },
-  edit(id) { ui.view = 'edit'; ui.editId = id; ui.targetId = null; render(); scrollTo(0, 0); },
+  edit(id) {
+    ui.listY = scrollY;
+    history.pushState({ view: 'edit', id }, '');
+    navigate('fwd', () => showEdit(id));
+  },
   play(id) { startWorkout(workouts.find(w => w.id === id)); },
-  back() { ui.view = 'list'; render(); scrollTo(0, 0); },
+  // Going back is a real history step, so the iOS edge swipe does the same thing as the button.
+  back() { if (history.state?.view === 'edit') history.back(); else navigate('back', showList); },
   'play-cur'() { startWorkout(curW()); },
   add(id, b) {
     const t = b.dataset.type, n = block(t, DEFAULT_DUR[t]);
@@ -392,13 +478,13 @@ const actions = {
     const g = group(3, []);
     targetArr().push(g); ui.targetId = g.id; ui.flashId = g.id; commit();
   },
-  'clear-target'() { ui.targetId = null; render(); },
-  'reps-dec'(id) { const n = findNode(curW().items, id).node; n.reps = Math.max(1, n.reps - 1); commit(); },
-  'reps-inc'(id) { const n = findNode(curW().items, id).node; n.reps = Math.min(99, n.reps + 1); commit(); },
+  'clear-target'() { setTarget(null); },
+  'reps-dec'(id) { const n = findNode(curW().items, id).node; n.reps = Math.max(1, n.reps - 1); saveWorkouts(); refreshEdit(); },
+  'reps-inc'(id) { const n = findNode(curW().items, id).node; n.reps = Math.min(99, n.reps + 1); saveWorkouts(); refreshEdit(); },
   'cycle-type'(id) {
     const n = findNode(curW().items, id).node;
     n.type = TYPE_ORDER[(TYPE_ORDER.indexOf(n.type) + 1) % TYPE_ORDER.length];
-    commit();
+    saveWorkouts(); syncRow(id); refreshEdit();
   },
   'edit-block'(id) { openBlockSheet(id); },
   'node-menu'(id) { openNodeMenu(id); },
@@ -411,7 +497,7 @@ app.addEventListener('click', e => {
   if (ui.view === 'edit' && !e.target.closest('.addbar, .bar, .name-input')) {
     const g = e.target.closest('.tree') ? e.target.closest('.group') : null;
     const id = g ? g.dataset.id : null;
-    if (id !== ui.targetId) { ui.targetId = id; render(); }
+    if (id !== ui.targetId) setTarget(id);
   }
   if (!b || b.disabled) return;
   const id = b.closest('[data-id]')?.dataset.id;
@@ -419,7 +505,10 @@ app.addEventListener('click', e => {
 });
 
 app.addEventListener('input', e => {
-  if (e.target.id === 'name') { curW().name = e.target.value; saveWorkouts(); }
+  if (e.target.id === 'name') {
+    curW().name = e.target.value; saveWorkouts();
+    $('.bar-title', app).textContent = e.target.value || 'Untitled';
+  }
 });
 app.addEventListener('keydown', e => {
   if (e.target.id === 'name' && e.key === 'Enter') e.target.blur();
@@ -430,14 +519,16 @@ app.addEventListener('keydown', e => {
    Press and hold a block, repeat or workout, then drag to move it.
    Press and hold a workout without moving to open its menu. */
 
-const SLOP = 10, HOLD_MS = 380, SWIPE_TRIGGER = 88;
+const SLOP = 8, HOLD_MS = 450, SWIPE_TRIGGER = 88;
 let gest = null, suppressUntil = 0;
 
 window.addEventListener('click', e => {
   if (performance.now() < suppressUntil) { e.stopPropagation(); e.preventDefault(); }
 }, true);
 app.addEventListener('contextmenu', e => e.preventDefault());
-document.addEventListener('touchmove', e => {
+// Only needed to hold the page still once a drag or swipe has begun. Scoped to the lists,
+// so sheets, wheels and the timer never wait on script before they move.
+app.addEventListener('touchmove', e => {
   if (gest && gest.mode !== 'pending' && e.cancelable) e.preventDefault();
 }, { passive: false });
 
@@ -457,7 +548,8 @@ window.addEventListener('pointermove', e => {
   g.x = e.clientX; g.y = e.clientY;
   const dx = g.x - g.x0, dy = g.y - g.y0;
   if (g.mode === 'pending') {
-    if (!g.card && Math.abs(dx) > SLOP && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    // A swipe has to start clearly sideways; anything diagonal is left to the scroller.
+    if (!g.card && Math.abs(dx) > SLOP + 4 && Math.abs(dx) > Math.abs(dy) * 2) {
       clearTimeout(g.timer);
       g.mode = 'swipe';
       g.rect = g.el.getBoundingClientRect();
@@ -598,12 +690,14 @@ let sheetHandler = null;
 
 function openSheet(html, onAct, style = '') {
   sheetRoot.innerHTML = `<div class="backdrop" data-sact="close"></div>
-    <div class="sheet" role="dialog" style="${style}">${html}</div>`;
+    <div class="sheet" role="dialog" style="${style}"><div class="sheet-grab"></div>${html}</div>`;
   sheetHandler = onAct;
   sheetRoot.getBoundingClientRect();
   sheetRoot.classList.add('open');
 }
 function closeSheet() {
+  const sh = $('.sheet', sheetRoot);
+  if (sh) { sh.style.transition = ''; sh.style.transform = ''; }
   sheetRoot.classList.remove('open');
   sheetHandler = null;
   document.activeElement?.blur?.();
@@ -615,6 +709,35 @@ sheetRoot.addEventListener('click', e => {
   if (b.dataset.sact === 'close') return closeSheet();
   sheetHandler?.(b.dataset.sact, b);
 });
+
+// Pull a sheet down to dismiss it. It follows the finger and closes on distance or a flick.
+let sdrag = null;
+sheetRoot.addEventListener('pointerdown', e => {
+  const sh = e.target.closest('.sheet');
+  if (!sh || e.button || e.target.closest('.wheel, input, .seg')) return;
+  sdrag = { sh, y0: e.clientY, y: e.clientY, t: e.timeStamp, v: 0, on: false };
+});
+window.addEventListener('pointermove', e => {
+  const d = sdrag;
+  if (!d) return;
+  const dt = e.timeStamp - d.t;
+  if (dt > 0) d.v = d.v * 0.6 + ((e.clientY - d.y) / dt) * 0.4;
+  d.y = e.clientY; d.t = e.timeStamp;
+  const dy = d.y - d.y0;
+  if (!d.on) { if (dy < 8) return; d.on = true; d.sh.style.transition = 'none'; }
+  d.sh.style.transform = `translateY(${Math.max(0, dy)}px)`;
+});
+function endSheetDrag(ok) {
+  const d = sdrag;
+  sdrag = null;
+  if (!d || !d.on) return;
+  suppressUntil = performance.now() + 350;
+  const dy = d.y - d.y0;
+  if (ok && (dy > 120 || (dy > 24 && d.v > 0.5))) return closeSheet();
+  d.sh.style.transition = ''; d.sh.style.transform = '';
+}
+window.addEventListener('pointerup', () => endSheetDrag(true));
+window.addEventListener('pointercancel', () => endSheetDrag(false));
 
 const WH = 40; // wheel row height, matches .wi in CSS
 function wheelHTML(id, max) {
@@ -635,7 +758,7 @@ function openBlockSheet(id) {
     </div>
     <input class="label-input" id="sd-label" placeholder="Label (optional)" maxlength="24" value="${esc(n.label)}" enterkeyhint="done" autocomplete="off">
     <button class="sheet-done" data-sact="close">Done</button>`,
-    (act, b) => { if (act === 'type') { n.type = b.dataset.type; sync(); commit(); } });
+    (act, b) => { if (act === 'type') { n.type = b.dataset.type; sync(); saveWorkouts(); syncRow(id); refreshEdit(); } });
   const sheet = $('.sheet', sheetRoot);
   const sync = () => sheet.querySelectorAll('[data-sact=type]').forEach(x => x.classList.toggle('on', x.dataset.type === n.type));
   sync();
@@ -647,12 +770,12 @@ function openBlockSheet(id) {
   const read = () => {
     const m = clamp(Math.round(wm.scrollTop / WH), 0, 99), s = clamp(Math.round(ws.scrollTop / WH), 0, 59);
     const d = Math.max(1, m * 60 + s);
-    if (d !== n.dur) { n.dur = d; saveWorkouts(); }
+    n.dur = d;
+    // Nothing is written or redrawn while the wheel is moving; only once it comes to rest.
     clearTimeout(settle);
     settle = setTimeout(() => {
-      if (!wm.isConnected) return;
-      if (m === 0 && s === 0) ws.scrollTo({ top: WH, behavior: 'smooth' });
-      render();
+      saveWorkouts(); syncRow(id); refreshEdit();
+      if (wm.isConnected && m === 0 && s === 0) ws.scrollTo({ top: WH, behavior: 'smooth' });
     }, 160);
   };
   for (const w of [wm, ws]) {
@@ -663,7 +786,7 @@ function openBlockSheet(id) {
     });
   }
   const label = $('#sd-label');
-  label.addEventListener('input', () => { n.label = label.value; commit(); });
+  label.addEventListener('input', () => { n.label = label.value; saveWorkouts(); syncRow(id); });
   label.addEventListener('keydown', e => { if (e.key === 'Enter') label.blur(); });
 }
 
@@ -1009,6 +1132,9 @@ async function checkForUpdate() {
 document.addEventListener('visibilitychange', checkForUpdate);
 window.addEventListener('pageshow', checkForUpdate);
 
+if (history.state?.view === 'edit' && workouts.some(w => w.id === history.state.id)) {
+  ui.view = 'edit'; ui.editId = history.state.id;
+}
 render();
 requestWake();
 if ('serviceWorker' in navigator && window.isSecureContext) {
