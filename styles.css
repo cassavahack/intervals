@@ -236,13 +236,16 @@ input.switch:checked::after { transform: translateX(18px); background: #000; }
 .run-next .cap { opacity: .6; }
 .run-next .nx-name { font-weight: 600; }
 .run-next .nx-dur { font-size: 22px; line-height: 1; }
-/* The strip keeps its own Go / Light / Rest colours, so it sits on a dark plate:
-   on the colour layer a bar the same colour as the screen would otherwise vanish. */
-.run-progress { position: relative; padding: 8px; margin: 0 -8px; border-radius: var(--r); }
-.run-layer.over .run-progress { background: var(--ink); }
+/* The footer is always black, in both layers: the strip keeps its own Go / Light / Rest
+   colours there, and the colour field drains above it. */
+.run-bottom {
+  --bg: #000; --fg: var(--rb); background: var(--bg); color: var(--fg);
+  margin: 0 -20px calc(-1 * (var(--sab) + 16px)); padding: 18px 20px calc(var(--sab) + 16px);
+}
+.run-progress { position: relative; }
 .run-progress .profile { height: 36px; }
-.run-progress > .profile { opacity: .32; }
-.run-elapsed { position: absolute; inset: 8px; }
+.run-progress > .profile { opacity: .3; }
+.run-ahead { position: absolute; inset: 0; }
 .run-controls { display: flex; justify-content: center; align-items: center; gap: 24px; }
 .run-step { width: 64px; height: 64px; display: grid; place-items: center; }
 .run-step svg { width: 30px; height: 30px; }

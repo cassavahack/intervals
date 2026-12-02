@@ -1082,7 +1082,7 @@ function buildRunDOM() {
     </div>
     <div class="run-bottom">
       <div class="run-next"></div>
-      <div class="run-progress">${prof}<div class="run-elapsed">${prof}</div></div>
+      <div class="run-progress">${prof}<div class="run-ahead">${prof}</div></div>
       <div class="run-controls">
         <button class="run-step" data-ract="prev" aria-label="Previous">${ICON.prev}</button>
         <button class="run-play" data-ract="toggle" aria-label="Pause">${ICON.pause}</button>
@@ -1216,7 +1216,9 @@ function draw() {
   const s = run.steps[run.idx];
   const durMs = s.dur * 1000;
   const frac = clamp(run.remain / durMs, 0, 1);
-  $('#run .over').style.clipPath = `inset(${((1 - frac) * 100).toFixed(3)}% 0 0 0)`;
+  // The colour field stops at the black footer, so it drains over that height only.
+  const field = $('#run .over .run-bottom').offsetTop;
+  $('#run .over').style.clipPath = `inset(${((1 - frac) * field).toFixed(1)}px 0 0 0)`;
 
   const sec = Math.ceil(run.remain / 1000);
   if (sec !== run.lastSec) {
@@ -1231,7 +1233,8 @@ function draw() {
   const left = fmt(Math.ceil(run.workTotal - done));
   if (left !== run.lastLeft) { run.lastLeft = left; runEach('.run-total', e => { e.textContent = left; }); }
   const pct = run.workTotal ? clamp(done / run.workTotal, 0, 1) * 100 : 0;
-  runEach('.run-elapsed', e => { e.style.clipPath = `inset(0 ${(100 - pct).toFixed(3)}% 0 0)`; });
+  // What is left stays bright; what is done dims.
+  runEach('.run-ahead', e => { e.style.clipPath = `inset(0 0 0 ${pct.toFixed(3)}%)`; });
 }
 
 function finish() {
