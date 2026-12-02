@@ -1,5 +1,5 @@
 // Network-first so updates show up right away; falls back to cache offline.
-const CACHE = 'intervals-v6';
+const CACHE = 'intervals-v7';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
   './fonts/barlow-condensed-600.woff2', './fonts/barlow-condensed-700.woff2'];

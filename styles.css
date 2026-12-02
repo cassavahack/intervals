@@ -98,7 +98,7 @@ svg .fill { fill: currentColor; stroke: none; }
 .start-btn svg { width: 13px; height: 13px; }
 
 /* ── Workout list ── */
-.cards { border-bottom: 1px solid var(--rule); }
+.cards { --rule: rgba(255, 255, 255, .26); border-bottom: 1px solid var(--rule); }
 .card {
   border-top: 1px solid var(--rule); padding: 16px 0 18px;
   display: grid; grid-template-columns: 1fr auto; column-gap: 16px; row-gap: 14px; align-items: center;
