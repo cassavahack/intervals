@@ -328,18 +328,22 @@ input.switch:checked::after { transform: translateX(18px); background: #000; }
 body.dragging { cursor: grabbing; }
 
 /* ── Time wheel ── */
-.wheels { position: relative; display: flex; justify-content: center; align-items: center; gap: 6px; height: 200px; margin: 14px 0 18px; }
-.wheels::before { content: ''; position: absolute; left: 0; right: 0; top: 80px; height: 40px; border-top: 1px solid var(--rule2); border-bottom: 1px solid var(--rule2); pointer-events: none; }
+.wheels { position: relative; display: flex; height: 220px; margin: 14px 0 18px; }
+.wheels::before { content: ''; position: absolute; left: 0; right: 0; top: 88px; height: 44px; border-top: 1px solid var(--rule2); border-bottom: 1px solid var(--rule2); pointer-events: none; }
+/* Each wheel is a full half of the sheet, so a thumb anywhere on that side turns it. */
 .wheel {
-  position: relative; height: 200px; width: 72px; overflow-y: scroll; scroll-snap-type: y mandatory; scrollbar-width: none;
+  position: relative; flex: 1 1 0; min-width: 0; height: 220px; overflow-y: scroll; scroll-snap-type: y mandatory; scrollbar-width: none;
   overscroll-behavior: contain; touch-action: pan-y;
 }
 /* The fade is a static overlay; masking the scroller itself repaints on every frame. */
 .wheels::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(var(--s1), transparent 38%, transparent 62%, var(--s1)); }
 .wheel::-webkit-scrollbar { display: none; }
-.wsp { height: 80px; }
-.wi { height: 40px; line-height: 40px; scroll-snap-align: center; text-align: right; padding-right: 8px; font-family: var(--num); font-weight: 600; font-size: 30px; font-variant-numeric: tabular-nums; }
-.wu { position: relative; width: 44px; font-size: 17px; color: var(--text2); }
+.wsp { height: 88px; }
+.wi { height: 44px; line-height: 44px; scroll-snap-align: center; text-align: right; padding-right: calc(50% + 2px); font-family: var(--num); font-weight: 600; font-size: 32px; font-variant-numeric: tabular-nums; }
+/* Units sit over the wheels and let touches through. */
+.wu { position: absolute; top: 50%; transform: translateY(-50%); font-size: 17px; color: var(--text2); pointer-events: none; }
+.wu-m { left: calc(25% + 8px); }
+.wu-s { left: calc(75% + 8px); }
 .spaced { margin-top: 4px; }
 
 /* ── Screen transitions ── */

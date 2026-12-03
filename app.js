@@ -888,7 +888,7 @@ function endSheetDrag(ok) {
 window.addEventListener('pointerup', () => endSheetDrag(true));
 window.addEventListener('pointercancel', () => endSheetDrag(false));
 
-const WH = 40; // wheel row height, matches .wi in CSS
+const WH = 44; // wheel row height, matches .wi in CSS
 function wheelHTML(id, max) {
   let s = `<div class="wheel" id="${id}"><div class="wsp"></div>`;
   for (let i = 0; i <= max; i++) s += `<div class="wi">${i}</div>`;
@@ -902,8 +902,8 @@ function openBlockSheet(id) {
     <div class="seg">${TYPE_ORDER.map(t =>
       `<button data-sact="type" data-type="${t}" class="t-${t}">${TYPES[t].say}</button>`).join('')}</div>
     <div class="wheels">
-      ${wheelHTML('wh-min', 99)}<span class="wu">min</span>
-      ${wheelHTML('wh-sec', 59)}<span class="wu">sec</span>
+      ${wheelHTML('wh-min', 99)}${wheelHTML('wh-sec', 59)}
+      <span class="wu wu-m">min</span><span class="wu wu-s">sec</span>
     </div>
     <input class="label-input" id="sd-label" placeholder="Label (optional)" maxlength="24" value="${esc(n.label)}" enterkeyhint="done" autocomplete="off">
     <button class="sheet-done" data-sact="close">Done</button>`,
