@@ -77,6 +77,13 @@ svg .fill { fill: currentColor; stroke: none; }
   background: #000; border-bottom: 1px solid transparent; transition: border-color .2s;
 }
 .bar.scrolled { border-bottom-color: var(--rule); }
+/* iOS 26 softly blurs whatever sits under the status bar unless something opaque is pinned
+   there. The bar only counts once it is stuck, so at rest the white Start button grew a halo.
+   This strip is always pinned, which keeps the system effect off. */
+body::before {
+  content: ''; position: fixed; top: 0; left: 0; right: 0; z-index: 11;
+  height: var(--sat); background: #000; pointer-events: none;
+}
 .bar-title {
   position: absolute; left: 104px; right: 104px; bottom: 0; height: 44px; line-height: 44px; text-align: center;
   font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
